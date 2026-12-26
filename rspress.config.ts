@@ -3,11 +3,13 @@ import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
 import { defineConfig } from "@rspress/core";
 
 const base = process.env.PYJOURNEY_BASE ?? "/";
+const siteOrigin = process.env.PYJOURNEY_SITE;
 
 export default defineConfig({
   root: resolve(import.meta.dirname, "src/content/docs"),
   outDir: "dist",
   base,
+  siteOrigin,
   title: "Python 漫游指南",
   description: "从零开始，读懂现代 Python 3.15 的语言本质与工程之美。",
   lang: "zh",

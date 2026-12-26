@@ -16,7 +16,7 @@
   "dependencies": {
     "@lezer/highlight": "^1.2.5",
     "@lezer/python": "^1.1.22",
-    "@rspress/core": "^2.1.4",
+    "@rspress/core": "^2.2.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.7.0",
