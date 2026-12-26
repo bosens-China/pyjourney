@@ -1,0 +1,125 @@
+@layer theme, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@custom-variant dark (&:where(.rp-dark, .rp-dark *));
+
+:where(html:not(.rp-dark)) {
+  --book-accent-amber: #b45309;
+  --book-accent-amber-soft: rgba(180, 83, 9, 0.1);
+  --book-accent-crimson: #b91c1c;
+  --book-accent-crimson-soft: rgba(185, 28, 28, 0.09);
+  --book-accent-emerald: #047857;
+  --book-accent-emerald-soft: rgba(4, 120, 87, 0.1);
+
+  --py-tok-keyword: #7c3aed;
+  --py-tok-string: #047857;
+  --py-tok-number: #c2410c;
+  --py-tok-comment: #6b7280;
+  --py-tok-function: #0369a1;
+  --py-tok-operator: #4b5563;
+  --py-tok-bool: #b45309;
+  --py-tok-type: #0f766e;
+}
+
+:where(html.rp-dark) {
+  --book-accent-amber: #fbbf24;
+  --book-accent-amber-soft: rgba(251, 191, 36, 0.14);
+  --book-accent-crimson: #f87171;
+  --book-accent-crimson-soft: rgba(248, 113, 113, 0.14);
+  --book-accent-emerald: #34d399;
+  --book-accent-emerald-soft: rgba(52, 211, 153, 0.14);
+
+  --py-tok-keyword: #c4b5fd;
+  --py-tok-string: #6ee7b7;
+  --py-tok-number: #fdba74;
+  --py-tok-comment: #9ca3af;
+  --py-tok-function: #7dd3fc;
+  --py-tok-operator: #d1d5db;
+  --py-tok-bool: #fcd34d;
+  --py-tok-type: #5eead4;
+}
+
+@theme inline {
+  /* shadcn/ui semantic tokens mapped natively to Rspress 2 default theme */
+  --color-background: var(--rp-c-bg);
+  --color-foreground: var(--rp-c-text-1);
+  --color-card: var(--rp-c-bg);
+  --color-card-foreground: var(--rp-c-text-1);
+  --color-popover: var(--rp-c-bg);
+  --color-popover-foreground: var(--rp-c-text-1);
+  --color-primary: var(--rp-c-brand);
+  --color-primary-foreground: #ffffff;
+  --color-secondary: var(--rp-c-bg-soft);
+  --color-secondary-foreground: var(--rp-c-text-1);
+  --color-muted: var(--rp-c-bg-soft);
+  --color-muted-foreground: var(--rp-c-text-2);
+  --color-accent: var(--rp-c-brand-tint);
+  --color-accent-foreground: var(--rp-c-brand);
+  --color-destructive: var(--book-accent-crimson);
+  --color-destructive-foreground: #ffffff;
+  --color-border: var(--rp-c-divider);
+  --color-input: var(--rp-c-divider);
+  --color-ring: var(--rp-c-brand);
+
+  /* Book diagram & feedback tokens */
+  --color-book-bg: var(--rp-c-bg);
+  --color-book-soft: var(--rp-c-bg-soft);
+  --color-book-card: var(--rp-c-bg);
+  --color-book-inset: var(--rp-c-bg-soft);
+  --color-book-line: var(--rp-c-divider-light);
+  --color-book-border: var(--rp-c-divider);
+  --color-book-ink: var(--rp-c-text-1);
+  --color-book-muted: var(--rp-c-text-2);
+  --color-book-subtle: var(--rp-c-text-3);
+  --color-book-brand: var(--rp-c-brand);
+  --color-book-tint: var(--rp-c-brand-tint);
+  --color-book-amber: var(--book-accent-amber);
+  --color-book-amber-soft: var(--book-accent-amber-soft);
+  --color-book-crimson: var(--book-accent-crimson);
+  --color-book-crimson-soft: var(--book-accent-crimson-soft);
+  --color-book-emerald: var(--book-accent-emerald);
+  --color-book-emerald-soft: var(--book-accent-emerald-soft);
+  --font-book-mono: var(--rp-font-family-mono);
+}
+
+/* Unified @lezer/python syntax highlighting for interactive widgets & quizzes */
+.py-code {
+  font-family: var(--rp-font-family-mono);
+  color: var(--rp-c-text-1);
+}
+
+.py-code .tok-keyword {
+  color: var(--py-tok-keyword);
+  font-weight: 500;
+}
+
+.py-code :is(.tok-string, .tok-string2) {
+  color: var(--py-tok-string);
+}
+
+.py-code .tok-number {
+  color: var(--py-tok-number);
+}
+
+.py-code :is(.tok-bool, .tok-atom) {
+  color: var(--py-tok-bool);
+  font-weight: 600;
+}
+
+.py-code .tok-comment {
+  color: var(--py-tok-comment);
+  font-style: italic;
+}
+
+.py-code :is(.tok-definition, .tok-propertyName, .tok-variableName2) {
+  color: var(--py-tok-function);
+}
+
+.py-code :is(.tok-typeName, .tok-className) {
+  color: var(--py-tok-type);
+}
+
+.py-code .tok-operator {
+  color: var(--py-tok-operator);
+}
