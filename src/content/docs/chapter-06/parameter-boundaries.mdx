@@ -1,0 +1,118 @@
+import { ConceptCheck, ParameterBinder } from "@/components/interactive";
+
+# 6.2 参数的边界
+
+当一个函数只有一两个参数时，调用起来几乎不会出错。但工程代码里的函数常常有三四个参数，外加几个带默认值的开关——如果不加约束，调用方就很容易把参数顺序传反，或者把内部形参名当成公开接口来依赖。
+
+Python 提供了两道非常清晰的参数边界标记：**`/` 和 `*`**，用来精准规定“哪些参数必须按位置传，哪些参数必须写明名字”。
+
+## 位置参数与关键字参数
+
+对于普通形参，调用方既可以**按顺序对齐**（位置参数），也可以**点名赋值**（关键字参数）：
+
+```python
+def create_order(item: str, count: int = 1, express: bool = False) -> str:
+    mode = "加急" if express else "标准"
+    return f"{item} x {count}（{mode}）"
+
+
+print(create_order("笔记本", 2, True))
+print(create_order("笔记本", express=True))
+```
+
+第二行调用明显更好读。如果不写 `express=True`，别人单看 `create_order("笔记本", 2, True)` 时，很难一眼猜出末尾那个 `True` 究竟代表“加急”“免运费”还是“开具发票”。
+
+唯一需要注意的语法顺序是：**在调用函数时，位置实参必须全部写在关键字实参前面**，不能在 `item="笔记本"` 之后又跟一个不带名字的 `2`。
+
+## 用 `/` 和 `*` 划定参数边界
+
+在函数签名中插入单独的 `/` 和 `*`，就能把参数区划分为三个职责清晰的区域：
+
+```python
+def book_ticket(
+    user_id: int,
+    /,
+    seat: str,
+    count: int = 1,
+    *,
+    vip: bool = False,
+) -> None:
+    print(f"用户 {user_id} 预订 {seat} x {count}（vip={vip}）")
+```
+
+- **`/` 左侧（仅限位置参数）**：`user_id` 只能按位置传入，写成 `book_ticket(user_id=101, ...)` 会触发 `TypeError`。这适合那些本身含义已经由函数名说明、且未来可能重命名的核心参数（比如 `len(obj)` 里的 `obj`）。
+- **`/` 与 `*` 之间（标准参数）**：`seat` 和 `count` 既可以按位置传，也可以用关键字传，保持灵活性。
+- **`*` 右侧（仅限关键字参数）**：`vip` 必须写明 `vip=True`。凡是布尔开关、配置选项、容易传混顺序的同类型参数，都应该放在 `*` 后面。
+
+> 记住一个好记的口诀：**左 `/` 位置，右 `*` 名字**——`/` 在左边管住前面必须按位置传，`*` 在前面挡住后面必须写名字。
+
+## 收集不定数量的参数：`*args` 与 `**kwargs`
+
+有时函数在定义时并不知道调用方会塞进来几个位置参数，或者会附带多少个额外配置字段。这时可以用 `*` 收集多余位置参数，用 `**` 收集多余关键字参数：
+
+```python
+def emit_log(
+    level: str,
+    /,
+    *messages: str,
+    tag: str = "app",
+    **meta: object,
+) -> None:
+    text = " | ".join(messages)
+    print(f"[{level}][{tag}] {text} {meta}")
+
+
+emit_log("INFO", "服务启动", "端口 8000", tag="api", port=8000, tls=True)
+```
+
+在这个签名里，各部分分工明确：
+
+1. `*messages` 把 `/` 之后所有未指定名字的位置实参打包成一个 `tuple[str, ...]`。在类型标注里写 `*messages: str`，表示每个收集进来的元素都是 `str`。
+2. 紧跟在 `*messages` 后面的 `tag` **自动成为仅限关键字参数**，不需要再额外写一个单独的 `*`。因为前面已经有 `*messages` 吸纳了所有剩余位置参数，要想传 `tag`，只能写成 `tag="api"`。
+3. `**meta` 把剩余未在签名里声明的关键字参数打包成一个 `dict[str, object]`。
+
+反过来，如果在调用函数时手头已经有一个列表或字典，也可以用 `*` 和 `**` 把它们**拆包**传进去：
+
+```python
+args = ["WARN", "磁盘空间不足"]
+options = {"tag": "storage", "free_gb": 4}
+emit_log(*args, **options)
+```
+
+## 交互检验：观察参数如何落入槽位
+
+试着在下面的交互器中切换两种签名场景和不同调用方式，观察实参分别绑定到了哪个槽位，以及越过 `/` 或 `*` 边界时为什么会立刻触发 `TypeError`。
+
+<ParameterBinder />
+
+## 本节小结
+
+- 位置实参必须排在关键字实参之前；布尔开关和可选配置尽量放在 `*` 右侧，逼迫调用方写出可读的名字。
+- `/` 左侧参数只能按位置传，保护内部形参名不被外部依赖；`*` 右侧参数只能按关键字传，防止顺序误传。
+- `*args` 将多余位置实参收进 `tuple`，`**kwargs` 将多余关键字实参收进 `dict`；调用端也能用 `*` 与 `**` 反向拆包传参。
+
+<ConceptCheck
+  question="观察下面的函数定义，哪一种调用方式可以正常运行？"
+  code={`def send(target: str, /, *, retry: int = 3) -> None:\n    ...`}
+  options={[
+    {
+      id: "a",
+      label: "调用 1",
+      code: 'send(target="api", retry=1)',
+      explanation: "target 位于 / 左侧，属于仅限位置参数，不能写成 target=\"api\"，会触发 TypeError。",
+    },
+    {
+      id: "b",
+      label: "调用 2",
+      code: 'send("api", 1)',
+      explanation: "retry 位于 * 右侧，属于仅限关键字参数，不能按位置传入 1，会触发 TypeError。",
+    },
+    {
+      id: "c",
+      label: "调用 3",
+      code: 'send("api", retry=1)',
+      explanation: "正确。target 按位置传入，retry 按关键字传入，完全符合 / 与 * 划定的参数边界。",
+      correct: true,
+    },
+  ]}
+/>

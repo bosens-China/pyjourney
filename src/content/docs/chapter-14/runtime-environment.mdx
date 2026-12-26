@@ -1,0 +1,132 @@
+# 14.4 与运行环境交互
+
+写完核心逻辑之后，工具脚本通常还需要迈出最后一步：从命令行接收参数、读取环境变量里的配置密钥、检查外部命令是否存在，或者在出错时用非零退出码通知调度系统。
+
+这一节梳理标准库里最常用的环境交互工具：`sys`、`os.environ`、`shutil` 与 `argparse`。
+
+## `sys`：解释器状态与标准流
+
+`sys` 模块直接面向当前正在运行的 Python 解释器本身，日常最常用到四个属性和函数：
+
+- **`sys.version_info`**：返回包含 5 个字段 `(major, minor, micro, releaselevel, serial)` 的具名元组，可通过 `.major` 和 `.minor` 属性获取主版本号与次版本号，适合做明确的版本检查。
+- **`sys.argv`**：命令行传入的参数列表，其中 `sys.argv[0]` 是当前脚本名。
+- **`sys.stderr`**：标准错误流。当脚本的标准输出（`stdout`）被管道重定向给其他程序或存成文件时，警告与报错信息应当输出到 `stderr`（如 `print("...", file=sys.stderr)`），避免污染正常输出数据。
+- **`sys.exit(code)`**：主动退出程序。传入 `0` 表示成功，非零整数（如 `1`）表示异常结束，供终端或 CI 脚本判断执行结果。
+
+```python
+import sys
+
+if sys.version_info < (3, 15):
+    print("提示：部分特性需要 Python 3.15 或更高版本", file=sys.stderr)
+
+def fail(message: str) -> None:
+    print(f"错误: {message}", file=sys.stderr)
+    sys.exit(1)
+```
+
+需要留意：把业务逻辑写成返回退出码的函数，只在最顶层的 `if __name__ == "__main__":` 入口调用 `sys.exit(main())`，这样未来做单元测试时不会因为函数直接退出进程而中断测试运行。
+
+## `os.environ`：读取环境变量
+
+API 密钥、数据库连接串和运行模式（开发/生产）绝不应该硬编码在 `.py` 文件里，而应当通过环境变量注入。
+
+标准库 `os.environ` 像一个映射对象，配合 `os.getenv()` 可以安全地读取带默认值的配置：
+
+```python
+import os
+
+# 读取带默认值的非敏感配置
+log_level = os.getenv("APP_LOG_LEVEL", "INFO")
+
+# 关键密钥若缺失应尽早明确失败，避免悄悄用空值继续运行
+api_token = os.environ.get("SERVICE_API_TOKEN")
+if not api_token:
+    raise RuntimeError("缺少必要环境变量: SERVICE_API_TOKEN")
+```
+
+对于路径操作，全书统一使用 `pathlib.Path`（见第 9.1 节），无需退回 `os.path`。当需要做更高层的文件树复制、递归删除或查找外部可执行程序时，标准库 **`shutil`**（Shell Utilities）是最直接的搭档：
+
+```python
+import shutil
+from pathlib import Path
+
+# 检查外部工具是否在 PATH 中可用
+git_bin = shutil.which("git")
+if git_bin is None:
+    raise RuntimeError("未找到 git 命令")
+
+# 保留元数据复制单个文件，或复制整个目录树
+src = Path("report.txt")
+dst = Path("backup/report.txt")
+if src.exists():
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+```
+
+## `argparse`：构建像样的命令行工具
+
+当脚本只需要一两个简单参数时，临时看看 `sys.argv` 还算凑合；只要涉及可选标志（`--verbose`）、带默认值的选项（`--limit 20`）和自动生成的 `--help` 帮助文档，就应当直接用标准库 `argparse`。
+
+下面这段模板足以应对绝大多数命令行小工具：
+
+```python
+import argparse
+from pathlib import Path
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="summarize",
+        description="统计文本文件的行数并输出结果",
+    )
+    parser.add_argument(
+        "files",
+        nargs="+",
+        type=Path,
+        help="需要统计的一个或多个文件路径",
+    )
+    parser.add_argument(
+        "-n",
+        "--lines",
+        type=int,
+        default=10,
+        help="每个文件最多预览的行数（默认 10）",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="输出更详细的处理过程",
+    )
+    return parser
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    for path in args.files:
+        if not path.is_file():
+            print(f"跳过不存在的文件: {path}")
+            continue
+        content = path.read_text().splitlines()
+        preview = content[: args.lines]
+        if args.verbose:
+            print(f"[{path}] 共 {len(content)} 行，预览 {len(preview)} 行")
+        else:
+            print(f"{path}: {len(content)} 行")
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+有三个设计细节让这段脚本非常扎实：
+
+1. **直接把 `type=Path` 传给 `add_argument`**：`argparse` 会在解析阶段直接把字符串转成 `Path` 对象，后续不用自己再包一层 `Path(...)`。
+2. **`main(argv: list[str] | None = None)` 显式接收可选参数列表**：正常运行时传 `None` 自动读 `sys.argv[1:]`；测试时只需调用 `main(["--lines", "5", "demo.txt"])` 就能完整演练命令行解析逻辑。
+3. **自动提供 `--help` 与错误提示**：用户漏传参数或传入非整数的 `--lines` 时，`argparse` 会自动打印用法说明并用非零状态码退出。
+
+## 本节小结
+
+- 涉及解释器信息、标准错误流 `stderr` 与进程退出码时使用 `sys`，并把 `SystemExit` 收口在程序最外层入口。
+- 配置与密钥通过 `os.getenv` / `os.environ` 注入；文件树搬运与命令探测用 `shutil`，路径拼接坚持用 `pathlib.Path`。
+- 需要解析标志位、选项与位置参数时，直接用 `argparse` 自动获得类型转换和 `--help` 文档。

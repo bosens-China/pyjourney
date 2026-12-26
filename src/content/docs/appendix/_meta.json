@@ -1,0 +1,22 @@
+[
+  {
+    "type": "file",
+    "name": "uv-and-pyproject",
+    "label": "A.1 环境与依赖管理：用 uv 与 pyproject.toml 一步到位"
+  },
+  {
+    "type": "file",
+    "name": "ruff-and-ty",
+    "label": "A.2 代码质量与类型检查：ruff 与 ty"
+  },
+  {
+    "type": "file",
+    "name": "pytest-testing",
+    "label": "A.3 验证代码是否靠谱：pytest 核心思维与读懂测试"
+  },
+  {
+    "type": "file",
+    "name": "whats-next",
+    "label": "A.4 接下来去哪：官方资料与延伸路标"
+  }
+]

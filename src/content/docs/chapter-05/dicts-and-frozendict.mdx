@@ -1,0 +1,105 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 5.3 字典 `dict` 与不可变字典 `frozendict`（Python 3.15）
+
+列表靠位置编号 `0, 1, 2` 找东西，适合“第几个”。但在现实里，我们更常按**名字**查东西：通过商品名称查单价、通过用户 ID 查邮箱、通过配置键名查参数。
+
+这种把“键（Key）”映射到“值（Value）”的数据结构，就是**字典（`dict`）**。而从 Python 3.15 开始，内置家族还多了一位期待已久的新成员——不可变字典 **`frozendict`**。
+
+## 字典 `dict` 的基本用法
+
+字典用花括号 `{键: 值}` 表示（空字典是 `{}`）。字典会**保留键的插入顺序**，通过键查找值的速度极快，几乎不随字典变大而变慢：
+
+```python
+prices: dict[str, int] = {"美式": 22, "拿铁": 28, "摩卡": 32}
+
+prices["抹茶"] = 30        # 新增键值对（键已存在则会覆盖旧值）
+del prices["摩卡"]         # 删除指定键（键不存在会报 KeyError）
+removed = prices.pop("美式", 0)  # 删除并返回对应值，找不到则返回默认值 0
+```
+
+这里有两个特别实用的日常习惯：
+
+1. **安全取值优先用 `.get()`**：直接写 `prices["乌龙"]` 时，只要键不存在就会立刻抛出 `KeyError`。如果不确定键在不在，用 `prices.get("乌龙", 0)` 可以在找不到时安安静静返回默认值（不传第二个参数则默认返回 `None`）。
+2. **判断键是否存在直接用 `in`**：写 `"拿铁" in prices` 即可，检查的是键，不是值。
+
+需要同时合并两份配置时，用现代字典并集运算符 `|`（返回新字典，右侧覆盖左侧同名键）或原地合并 `|=`：
+
+```python
+defaults = {"timeout": 5, "retries": 3}
+custom = {"timeout": 10}
+
+merged = defaults | custom  # {'timeout': 10, 'retries': 3}
+```
+
+### 什么能当字典的键
+
+字典的键必须**可哈希（Hashable）**——直观来说，就是内容不可变的数据，比如 `str`、`int`、`float`、`tuple`（前提是里面也只装不可变对象）以及 `frozendict`。**列表 `list` 和普通 `dict` 是可变的，不能拿来当键**，否则会报 `TypeError: unhashable type`。
+
+### 遍历字典的三种视角
+
+遍历字典时，默认遍历的是键，但写清楚意图会让代码更好读：
+
+```python
+for name in prices.keys():           # 只取键
+    print(name)
+
+for price in prices.values():        # 只取值
+    print(price)
+
+for name, price in prices.items():   # 同时取出“键, 值”元组并解包
+    print(f"{name}: {price} 元")
+```
+
+## Python 3.15 新内置类型：`frozendict`（PEP 814）
+
+在 Python 3.15 之前，如果你想传递一份“只读的配置字典”，要么靠口头约定“别改它”，要么每次防御性地拷贝，要么用第三方库。
+
+**Python 3.15 通过 PEP 814 正式把 `frozendict` 写进了内置类型（`builtins`）**——不用导入任何模块，开箱即用。
+
+```python
+# 几种常见构造方式
+empty_fd = frozendict()
+config = frozendict(host="localhost", port=8000)
+from_dict = frozendict({"mode": "prod", "workers": 4})
+from_pairs = frozendict([("a", 1), ("b", 2)])
+```
+
+使用 `frozendict` 时，需要牢记它的五个精确契约：
+
+1. **真正不可变**：不支持 `config["port"] = 9000`、`del config["port"]`，也没有 `.pop()`、`.update()`、`.clear()` 等修改方法；强行下标赋值会触发 `TypeError`。
+2. **保留顺序，但判等与哈希与顺序无关**：`frozendict(x=1, y=2) == {"y": 2, "x": 1}` 的结果是 `True`；两个键和值相同的 `frozendict`，即便插入顺序不同，哈希值也完全一致。
+3. **可哈希，能当字典键或集合元素**：只要里面的所有键和值本身都可哈希，就可以对它调用 `hash()`，直接放进 `set` 或作为外层 `dict` 的键（比如按查询参数字典做缓存键）。
+4. **`|=` 返回新对象，不会原地修改**：执行 `fd |= {"debug": True}` 时，会生成并绑定一个新的 `frozendict`，原先别处持有的那份旧引用依然纹丝不动。
+5. **继承自 `object`，而不是 `dict` 的子类**：`frozendict` 实现了 `collections.abc.Mapping` 协议，但 `isinstance(config, dict)` 的结果是 `False`。如果你要写类型检查或类型标注，应检查 `isinstance(arg, Mapping)` 或 `isinstance(arg, dict | frozendict)`。
+
+同时，Python 3.15 标准库中的 `json`、`pickle`、`copy`、`pprint` 等模块已经原生支持 `frozendict`，用来存只读配置、共享常量映射再合适不过。
+
+## 本节小结
+
+- `dict` 是键唯一且保持插入顺序的键值对映射，键必须可哈希；安全取值用 `.get()`，合并用 `|`。
+- 遍历键值对推荐用 `.items()` 配合解包。
+- Python 3.15 内置 `frozendict` 提供真正不可变且可哈希的只读映射：它继承自 `object`（实现 `Mapping`），`==` 与 `hash()` 与键顺序无关，`|=` 会返回新的 `frozendict`。
+
+<ConceptCheck
+  question="在 Python 3.15 中，关于内置类型 frozendict，以下哪项说法是正确的？"
+  code={`fd = frozendict(host="localhost", port=8000)`}
+  options={[
+    {
+      id: "a",
+      label: "frozendict 继承自 dict，因此 isinstance(fd, dict) 返回 True",
+      explanation: "依据 PEP 814 设计，frozendict 直接继承自 object 并实现 Mapping 协议，不是 dict 的子类。",
+    },
+    {
+      id: "b",
+      label: "fd 不可原地修改；若键和值都可哈希，它自身也可哈希，能用作 dict 的键或放进 set",
+      explanation: "正确。frozendict 禁止下标赋值或删除，同时只要所有键和值都可哈希，就能直接作为集合元素或外层字典的键。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "执行 fd |= {'port': 9000} 会原地把原来的 fd 改成 9000 端口",
+      explanation: "frozendict 不可变，|= 运算会创建一个新的 frozendict 并重新绑定变量 fd，原对象不受影响。",
+    },
+  ]}
+/>

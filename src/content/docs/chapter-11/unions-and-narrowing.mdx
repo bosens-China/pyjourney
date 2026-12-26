@@ -1,0 +1,120 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 11.1 联合类型、空值与类型收窄
+
+第 2 章我们已经确立了带类型标注的习惯。进入实际工程后，数据往往没那么单一：一个函数可能同时接收整数和字符串，或者查询失败时返回 `None`。
+
+写下联合类型只是第一步，**静态类型检查器（如 `ty`）真正厉害的地方，在于它能读懂你的条件分支，把宽泛的联合类型“收窄”成确定类型。**
+
+## 联合类型与可空值：`A | B` 与 `T | None`
+
+在现代 Python 中，用竖线 `|` 直接组合多种可能的类型：
+
+```python
+def parse_port(raw: int | str) -> int:
+    if isinstance(raw, int):
+        return raw
+    return int(raw.strip())
+
+def find_user(users: dict[int, str], uid: int) -> str | None:
+    return users.get(uid)
+```
+
+把 `str | None` 写进返回值签名，等于强制提醒调用方：“这个函数可能拿不到结果”。如果不做判空就直接写 `find_user(users, 1).upper()`，运行前 `ty` 就会直接拦住你，提示 `None` 没有 `.upper()` 方法——把线上常见的 `AttributeError: 'NoneType' object has no attribute ...` 消灭在写代码阶段。
+
+## 类型收窄（Type Narrowing）的三种常见手段
+
+类型检查器会沿着控制流追踪变量类型。只要你的分支条件足够明确，在对应的缩进块里，变量的类型就会自动变窄：
+
+### 1. 用 `is None` / `is not None` 排除空值
+
+```python
+def greet_user(name: str | None) -> str:
+    if name is None:
+        return "你好，访客"
+    # 走到这里，ty 已经确信 name 的类型只剩下 str
+    return f"你好，{name.strip()}"
+```
+
+如果习惯用“早返回（Early Return）”把 `None` 分支提前结束掉，后面整段函数主体都不必再层层缩进，也能直接享受收窄后的 `str` 类型。
+
+### 2. 用 `isinstance()` 区分具体类型
+
+面对 `int | str | list[str]` 这类多类型联合，用 `isinstance()` 逐一分流：
+
+```python
+def format_tags(tags: str | list[str]) -> str:
+    if isinstance(tags, str):
+        return tags.strip()
+    return ", ".join(tags)
+```
+
+> **一个隐蔽细节**：在 Python 里，`bool` 是 `int` 的子类，所以 `isinstance(True, int)` 的结果是 `True`。如果联合类型同时包含 `bool | int`，记得把 `isinstance(x, bool)` 写在前面先判断。
+
+### 3. 用 `match / case` 做结构化收窄
+
+配合第 4 章的 `match / case`，在拆出字段的同时，检查器同样会自动完成类型收窄：
+
+```python
+def describe(value: int | str | list[int]) -> str:
+    match value:
+        case int() as n:
+            return f"数字 {n}"
+        case str() as text:
+            return f"文本 {text.upper()}"
+        case list() as items:
+            return f"共 {len(items)} 项"
+```
+
+## 自定义收窄：`TypeIs` 与 `assert_never`
+
+有时判断逻辑比较复杂（比如要检查字典结构或序列里每个元素的类型），`isinstance` 表达不出来，你可以把判断抽成一个辅助函数，并用 `typing.TypeIs`（Python 3.13+ 引入）告诉检查器“只要这个函数返回 `True`，参数就收窄为目标类型”：
+
+```python
+from collections.abc import Sequence
+from typing import TypeIs
+
+def is_str_sequence(items: Sequence[object]) -> TypeIs[Sequence[str]]:
+    return all(isinstance(x, str) for x in items)
+
+def join_names(data: Sequence[object]) -> str:
+    if is_str_sequence(data):
+        # 此分支内 data 已收窄为 Sequence[str]
+        return ", ".join(data)
+    return ""
+```
+
+这里之所以把参数标注为协变的 `Sequence[object]` 而不是 `list[object]`，是因为 `list` 是不变类型（invariant），`list[str]` 并不是 `list[object]` 的子类型，无法满足 `TypeIs` 的收窄约束；而 `Sequence` 是协变的，`Sequence[str]` 可以安全地作为 `Sequence[object]` 的子类型来收窄。
+
+相比早期的 `TypeGuard`，`TypeIs` 还能同时收窄 `else` 分支（自动剔除已经匹配的类型），行为更直觉，因此新代码统一推荐使用 `TypeIs`。
+
+另外，当你在分支末尾写下 `typing.assert_never(val)` 时，它既能在静态检查阶段保证所有联合分支都已穷尽（漏掉任何一种类型都会报错），又能在运行时兜底抛出 `AssertionError`。
+
+## 本节小结
+
+- 联合类型直接写作 `A | B`，可空值写作 `T | None`。
+- `is None`、`isinstance()` 与 `match / case` 都能在对应分支内自动收窄变量类型。
+- 复杂判断可用 `TypeIs[Target]` 封装为自定义收窄函数；`assert_never()` 用于在分支末尾验证穷尽性。
+
+<ConceptCheck
+  question="在下面这段函数中，第 4 行没有写 else，为什么静态类型检查器依然允许第 4 行直接调用 user.upper()？"
+  code={`def format_name(user: str | None) -> str:\n    if user is None:\n        return "ANONYMOUS"\n    return user.upper()`}
+  options={[
+    {
+      id: "a",
+      label: "因为字符串变量可以自动跳过类型检查",
+      explanation: "类型检查器不会跳过 str | None，若没有第 2–3 行的提前返回，直接调用 user.upper() 一定会被报错拦截。",
+    },
+    {
+      id: "b",
+      label: "因为第 2–3 行在 user 为 None 时已经 return 离开函数，控制流能走到第 4 行时 user 必然只剩 str 类型",
+      explanation: "正确。类型收窄会结合 return、raise 等控制流退出语句进行推导：既然 None 分支不可能向下执行，第 4 行的 user 就被安全地收窄为了 str。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "因为 upper() 在 NoneType 上也存在，只是返回空字符串",
+      explanation: "None 没有任何字符串方法，运行时对 None 调用 .upper() 会立即抛出 AttributeError。",
+    },
+  ]}
+/>

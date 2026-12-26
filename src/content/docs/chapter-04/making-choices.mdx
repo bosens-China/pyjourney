@@ -1,0 +1,109 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 4.1 做出选择
+
+前三章我们把数据、名字与基本类型铺平了。从第二卷开始，程序要真正动起来：根据不同的数据走不同的路，或者把一件事重复做完。
+
+最基础的路口叫分支判断。
+
+## `if / elif / else`：多路岔口
+
+Python 用 `if`、`elif`（else if 的缩写）和 `else` 描述多条互斥分支。解释器从上往下逐条检查条件，**只要命中第一条成立的分支，就会执行它并立刻跳过后面所有分支**。
+
+```python
+score = 86
+
+if score >= 90:
+    grade = "A"
+elif score >= 75:
+    grade = "B"
+elif score >= 60:
+    grade = "C"
+else:
+    grade = "D"
+```
+
+注意两条原则：
+
+1. **顺序很重要**：如果把 `score >= 60` 写在最前面，那么 `86` 分在第一关就被拦下，永远走不到 `>= 75` 的分支。
+2. **互斥分支才用 `elif`**：如果两个条件需要各自独立判断、互不排斥，就写成两个独立的 `if`。
+
+## 比较链与逻辑运算的“短路求值”
+
+判断一个数字是否落在某个区间内，Python 允许像写数学不等式一样把比较符号连起来：
+
+```python
+if 0 <= score <= 100:
+    print("分数有效")
+```
+
+这比写 `score >= 0 and score <= 100` 更自然，少重复一次变量名。
+
+组合多个条件时，用到三个逻辑运算符：`and`（全真才真）、`or`（一真即真）、`not`（取反）。其中 `and` 和 `or` 有一个非常实用的机制叫**短路求值（Short-circuit Evaluation）**：
+
+- **`A and B`**：先算 `A`。如果 `A` 已经为假，整个表达式不可能为真，**根本不会去算 `B`**，直接返回 `A`。
+- **`A or B`**：先算 `A`。如果 `A` 已经为真，整个表达式注定为真，**根本不会去算 `B`**，直接返回 `A`。
+
+```python
+items: list[str] = []
+
+# 因为 items 为空（假），and 右侧的 items[0] 根本不会执行，从而安全避开 IndexError
+if items and items[0] == "紧急":
+    print("优先处理")
+```
+
+也因为 `or` 会直接返回“第一个为真的操作数”，工程里常有人用 `name = nickname or "匿名用户"` 来提供默认值。不过要注意：如果 `nickname` 允许是合法的 `""` 或 `0`，就得回到第 2 章学过的 `if nickname is None:`，免得短路误伤。
+
+## 条件表达式：一行完成简单二选一
+
+如果 `if / else` 只是为了给同一个变量赋两个不同的值，Python 提供了更紧凑的**条件表达式（三元写法）**：
+
+```python
+discount = 0.8 if is_member else 1.0
+```
+
+阅读顺序是：**如果条件成立就取左边的值，否则取右边的值**。只建议用在简短清晰的二选一场景；一旦需要嵌套好几层，老老实实拆回多行 `if / elif / else` 更好读。
+
+## 空占位：`pass` 与 `...`
+
+写代码草稿时，有时刚搭好 `if` 分支框架，还没想好里面填什么逻辑。因为 Python 靠缩进认代码块，冒号下面如果空着什么都不写，会直接报 `IndentationError`。
+
+这时可以放一个“什么都不做的空占位符”——`pass` 或三个点 `...`（`Ellipsis`）：
+
+```python
+if debug_mode:
+    pass  # 稍后补充调试日志
+else:
+    run_task()
+```
+
+`pass` 语义最直白；`...` 在函数骨架或类型存根里也越来越常见。它们在运行时都会安全跳过，提醒你“这里留了空位”。
+
+## 本节小结
+
+- `if / elif / else` 从上往下匹配，命中第一条后即结束。
+- `0 <= x <= 100` 支持连续比较链；`and` 与 `or` 采用短路求值，一旦结果确定便不再计算右侧表达式。
+- 简单的二选一赋值可用 `a if cond else b`，空白代码块占位可用 `pass` 或 `...`。
+
+<ConceptCheck
+  question="在下面这段代码中，check_remote() 会被调用吗？最终 result 的值是什么？"
+  code={`def check_remote() -> bool:\n    print("正在联网检查")\n    return True\n\nis_cached = True\nresult = is_cached or check_remote()`}
+  options={[
+    {
+      id: "a",
+      label: "会打印“正在联网检查”，result 为 True",
+      explanation: "or 运算符采用短路求值，左侧 is_cached 已经为 True 时，右侧表达式不会再被执行。",
+    },
+    {
+      id: "b",
+      label: "不会调用 check_remote()，屏幕无输出，result 为 True",
+      explanation: "正确。is_cached 为 True 时，or 已经确定整体结果为真，直接短路返回 True，右侧函数根本不会运行。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "会抛出 NameError，因为条件判断不能直接赋值给变量",
+      explanation: "or 表达式会返回决定结果的那个操作数，可以直接赋给变量。",
+    },
+  ]}
+/>

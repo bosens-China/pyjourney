@@ -1,0 +1,102 @@
+import { TryExceptFlowDiagram } from "@/components/diagrams";
+import { ConceptCheck } from "@/components/interactive";
+
+# 8.2 捕获与清理
+
+知道异常会沿调用栈往上冒之后，下一步要学会的，是在恰当的位置**稳稳接住它**，并且把清理收尾工作交代清楚。
+
+Python 用 `try / except / else / finally` 四个子句来组织异常处理，它们各自有着严密的分工，绝不是随意拼凑的语法。
+
+## `try / except` 的基本写法与精准范围
+
+最核心的原则只有两条：**只把真正可能出错的那几行放进 `try`**，以及**只捕获你能明确处理的异常类型**。
+
+```python
+def parse_positive_int(raw: str) -> int | None:
+    try:
+        value = int(raw)
+    except ValueError as err:
+        print(f"输入格式无效（{err}）")
+        return None
+    if value <= 0:
+        return None
+    return value
+```
+
+在 `except ValueError as err:` 中，`as err` 把捕获到的异常实例绑定到了变量 `err` 上，方便记录具体报错原因。如果同一段代码可能抛出多种异常且处理方式相同，可以用元组一次列出：
+
+```python
+try:
+    port = int(config["port"])
+except (KeyError, ValueError) as err:
+    print(f"端口配置无效：{err}")
+    port = 8000
+```
+
+如果你需要区分不同错误，也可以连写多个 `except` 分支。记住**把更具体的子类异常写在前面，把宽泛的父类写在后面**，因为 Python 会从上到下匹配第一个符合条件的分支。
+
+:::warning 禁止裸 except 与静默吞错
+
+不要写不带异常类型的裸 `except:`——它连用户按下 `Ctrl + C` 触发的 `KeyboardInterrupt` 和程序主动退出的 `SystemExit` 都会一并拦下。同样不要写 `except Exception: pass` 把错误悄悄吞掉；既不记录也不返回信号，只会让问题在几百行之后以更诡异的方式爆发，排错难度翻倍。
+
+:::
+
+## 为什么还需要 `else` 和 `finally`
+
+很多人只用 `try` 和 `except`，却忽视了 `else` 和 `finally` 这两个得力助手。看下面这张执行路径图，先理清四者的分工：
+
+<TryExceptFlowDiagram />
+
+把不该放进 `try` 的后续逻辑搬进 `else`，能避免“误伤”：
+
+```python
+def read_age(raw: str) -> int | None:
+    try:
+        age = int(raw)
+    except ValueError:
+        print("请输入数字")
+        return None
+    else:
+        # 只有 int(raw) 成功才会走到这里，
+        # 如果这里面其他代码报了别的错，不会被上面的 except 错误接管
+        print(f"解析成功，年龄为 {age}")
+        return age
+    finally:
+        print("本次输入校验结束")
+```
+
+这里有两条最容易考倒人的执行规则：
+
+- **`else` 与 `except` 互斥**：只有 `try` 块从头到尾没有抛出任何异常，才会执行 `else`；只要进过 `except`，`else` 就完全跳过。
+- **`finally` 永远执行**：不管 `try` 成功还是失败、不管 `except` 有没有接住异常，**哪怕 `try` 或 `except` 里面已经写了 `return`**，在函数真正返回离开之前，Python 都会先把 `finally` 块执行完。
+
+正因为 `finally` 无论发生什么都会兜底执行，它常用来释放锁、关闭网络连接或删除临时文件。当然，对于打开文件这类日常操作，下一章我们会看到更简洁的 `with` 上下文管理器——它把 `try / finally` 自动打包在了背后。
+
+## 本节小结
+
+- 缩小 `try` 块范围，只捕获明确能处理的异常类型（或元组），绝不用 `except Exception: pass` 静默吞掉错误。
+- `else` 仅在 `try` 无异常时执行，用来安置依赖成功结果的后续步骤，防止误捕无关异常。
+- `finally` 在正常返回或异常退出前都必定运行，适合放置收尾与资源清理代码。
+
+<ConceptCheck
+  question={'观察下面的函数，调用 check("12") 时会依次打印哪些内容？返回值是什么？'}
+  code={`def check(raw: str) -> str:\n    try:\n        num = int(raw)\n    except ValueError:\n        print("err")\n        return "bad"\n    else:\n        print("ok")\n        return f"good:{num}"\n    finally:\n        print("done")`}
+  options={[
+    {
+      id: "a",
+      label: "只打印 ok，返回 \"good:12\"（因为 else 里的 return 提前结束了函数）",
+      explanation: "即便 try 或 else 中遇到 return，Python 也会在交出返回值之前先执行完 finally 块。",
+    },
+    {
+      id: "b",
+      label: "依次打印 ok、done，返回 \"good:12\"",
+      explanation: "正确。int(\"12\") 成功，跳过 except 进入 else 打印 ok 并准备返回，离开函数前必定先执行 finally 打印 done。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "依次打印 err、ok、done，返回 \"good:12\"",
+      explanation: "except 与 else 是互斥分支，int(\"12\") 没有抛出 ValueError，所以不会进入 except。",
+    },
+  ]}
+/>

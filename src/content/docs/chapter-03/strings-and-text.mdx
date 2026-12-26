@@ -1,0 +1,93 @@
+# 3.2 字符串与文本处理
+
+人类交流靠文字，程序里用来装文字的类型叫做**字符串（`str`）**。只要用成对的单引号 `'...'` 或双引号 `"..."` 把文字包起来，它就是一个字符串。
+
+```python
+greeting: str = "你好，Python"
+note: str = '单引号和双引号效果完全一样'
+```
+
+全书统一优先使用双引号 `"..."`（内部正好包含双引号时再用单引号，或者使用转义）。遇到需要换行的长段文字，可以用连续三个引号 `"""..."""`：
+
+```python
+poem = """第一行清晨的风
+第二行桌上的咖啡"""
+```
+
+## 转义字符与原始字符串 `r"..."`
+
+在字符串里，反斜杠 `\` 用来表达一些平时敲不出来的特殊字符，最常见的是 `\n`（换行）和 `\t`（制表符缩进）。
+
+```python
+print("第一行\n第二行")
+```
+
+但反斜杠有时候也会惹麻烦——比如写 Windows 路径 `"C:\new_folder\test.txt"` 时，里面的 `\n` 和 `\t` 会被解释器当成“换行”和“制表符”，直接把路径拆散。
+
+遇到正则表达式或需要原样保留反斜杠的场景，在引号前面加一个 `r`，变成**原始字符串（Raw String）**：
+
+```python
+pattern = r"\d+\n"  # 里面的 \d 和 \n 都按字面意思保留，不做转义
+```
+
+## 字符串是不可变的
+
+请记住第 2 章的分类：**字符串 `str` 是不可变对象**。一旦造出来，你不能改掉它中间的某个字符；所有看起来像“修改字符串”的方法，实际上都是**生成并返回一个全新的字符串**。
+
+```python
+raw_name = "  alice  "
+clean_name = raw_name.strip()  # 去掉首尾空白，返回一个新字符串
+
+print(raw_name)    # "  alice  "（原字符串纹丝不动）
+print(clean_name)  # "alice"
+```
+
+如果你确实需要把清洗后的结果留给原来的名字，就显式重新绑定一遍：`raw_name = raw_name.strip()`。
+
+## 6 个最高频的字符串方法
+
+日常处理用户输入、日志或表格文本，下面这组方法能解决 90% 的问题：
+
+```python
+text = "  Python 3.15, Fast, Clean  "
+
+cleaned = text.strip()               # 去掉首尾空格和换行
+lowered = cleaned.lower()            # 全部转为小写（还有 .upper()）
+parts = cleaned.split(", ")          # 按指定分隔符切分成列表
+joined = " | ".join(parts)           # 用指定分隔符把列表拼回字符串
+replaced = cleaned.replace("Fast", "Modern")
+
+print(parts)                         # ['Python 3.15', 'Fast', 'Clean']
+print(joined)                        # Python 3.15 | Fast | Clean
+print(cleaned.startswith("Python"))  # True（还有 .endswith()）
+print("3.15" in cleaned)             # True（用 in 判断是否包含子串）
+```
+
+特别留意 `.join()` 的写法方向：是**分隔符调用 `.join(列表)`**，比如 `" | ".join(parts)`，而不是让列表去调用 `join`。刚开始可能会觉得反直觉，多写两次就习惯了。
+
+## Unicode 字符直觉：为什么 `len("你好Python")` 是 8
+
+早年学过其他语言的人常会担心：“一个汉字占两三个字节，算长度会不会算错？”
+
+在 Python 3 中，普通字符串 `str` 存的不是字节，而是一个个完整的 **Unicode 字符（码位）**。不管英文、中文还是 Emoji，每个字符在 `str` 里都算 1 个长度：
+
+```python
+word = "你好Python"
+print(len(word))  # 8（2 个汉字 + 6 个英文字母）
+```
+
+只有当字符串需要写进硬盘文件、或者通过网络发送出去时，才需要把它编码成**字节串（`bytes`）**：
+
+```python
+raw_bytes = word.encode("utf-8")
+print(type(raw_bytes))  # <class 'bytes'>
+print(len(raw_bytes))   # 12（每个汉字在 UTF-8 下占 3 个字节：2*3 + 6 = 12）
+```
+
+你在程序内存里做切分、搜索、统计字数时，放心用 `str` 就好，不用操心多字节把汉字截断成乱码的问题。
+
+## 本节小结
+
+- 字符串是不可变对象，`.strip()`、`.replace()`、`.lower()` 等方法都会返回新字符串，不会修改原字符串。
+- 拆分用 `.split()`，合并用 `分隔符.join(列表)`，子串判断直接用 `in`。
+- `str` 按 Unicode 字符计长，`len("你好Python")` 等于 `8`；需要字节序列时通过 `.encode("utf-8")` 转为 `bytes`。

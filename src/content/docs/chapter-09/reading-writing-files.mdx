@@ -1,0 +1,106 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 9.2 文本与二进制文件读写
+
+有了 `Path` 定位好文件之后，就可以开始真正读写硬盘上的内容了。
+
+读写文件这件事看似简单，却藏着两个历史上坑过无数开发者的细节：**忘记关闭文件导致资源泄漏或数据没刷盘**，以及**不同操作系统默认编码不一致引起的中文乱码**。好在现代 Python 配合 Python 3.15 的默认 UTF-8 改动，已经把这两个隐患一并扫平。
+
+## `with` 上下文管理器：让文件自动关闭
+
+打开文件时，操作系统会分配一个文件句柄。如果在写入后忘了调用 `.close()`，缓冲区里的内容可能还没来得及真正落盘；如果中途代码抛出了异常，写在后面那行的 `f.close()` 更是根本执行不到。
+
+因此，打开文件流的唯一推荐写法是使用 **`with` 语句**：
+
+```python
+from pathlib import Path
+
+log_path = Path("app.log")
+
+# 写入文本（mode="w" 会创建新文件或覆盖已有内容）
+with log_path.open("w") as f:
+    f.write("第一条日志\n")
+    f.write("第二条日志\n")
+
+# 读取文本（默认就是 "r" 只读文本模式）
+with log_path.open() as f:
+    for line in f:
+        print(line.rstrip("\n"))
+```
+
+只要程序离开 `with` 的缩进块——无论是正常走完，还是中间意外抛出了异常——Python 都会保证**自动关闭文件并把缓冲区刷入磁盘**。
+
+对于较大的文件（比如几百 MB 的日志），千万不要调用 `f.read()` 一口气全塞进内存，而是像上面那样直接 `for line in f:` 逐行迭代。文件对象本身是一个高效迭代器，每次只往内存里读入一行，占用极小。
+
+> 小技巧：内置函数 `open(log_path, "r")` 同样支持直接传入 `Path` 对象，效果与 `log_path.open("r")` 完全一致。
+
+## 常见打开模式速查
+
+`open()` 的第二个参数 `mode` 决定了文件怎么打开，最常用的只有这几种组合：
+
+| 模式 | 含义 | 说明 |
+| --- | --- | --- |
+| `"r"` | 只读文本（默认） | 文件不存在会抛出 `FileNotFoundError` |
+| `"w"` | 写入文本 | 不存在则新建；**已存在会直接清空覆盖** |
+| `"a"` | 追加文本 | 保留原有内容，新内容写到文件末尾 |
+| `"x"` | 独占新建 | 仅当文件不存在时创建并写入，已存在则报错防误删 |
+| `"rb"` / `"wb"` | 二进制读写 | 在上述模式后加 `b`，读写对象变为 `bytes` 而非 `str` |
+
+切记不要用文本模式去读图片、压缩包或 PDF。文本模式会自动做字符解码和换行符转换（例如 Windows 的 `\r\n` 与 `\n` 互转），一旦对二进制文件这么做，数据当场就会损坏。
+
+## 小文件的一步到位快捷方法
+
+如果明确知道目标文件只有几 KB 或几 MB（比如一份配置文件、一段 Markdown 文本或一张小图标），`Path` 还提供了四个极其趁手的快捷方法，内部已经帮你包好了 `with open(...)` 与自动关闭：
+
+```python
+from pathlib import Path
+
+note = Path("note.txt")
+note.write_text("你好，Python 3.15\n")
+content = note.read_text()
+print(content)
+
+# 二进制文件（如图片、PDF）直接读写 bytes
+raw_bytes = Path("logo.png").read_bytes()
+Path("logo_copy.png").write_bytes(raw_bytes)
+```
+
+## Python 3.15 默认 UTF-8（PEP 686）
+
+注意区分两个常被混为一谈的时间节点：`.py` 源代码文件早在 Python 3.0 起就已经默认采用 UTF-8 编码；但在 Python 3.15 之前，用代码去打开普通文本文件（`open("data.txt")`、`Path.read_text()`）时，如果不传 `encoding`，Python 会去沿用操作系统的默认区域设置——在中文 Windows 上这往往意味着 `gbk`（cp936），而在 macOS 和 Linux 上则是 `utf-8`。同一份不带 `encoding` 的脚本，在自己电脑上跑得好好的，换台电脑就报出 `UnicodeDecodeError`。
+
+**Python 3.15 正式落地了 PEP 686：全平台文本文件 I/O 默认采用 UTF-8。** 现在无论是在 Windows、macOS 还是 Linux 上，调用 `open("data.txt")`、`Path.read_text()` 或 `Path.write_text()`，只要省略 `encoding` 参数，统一默认使用 UTF-8 编码。
+
+遇到需要与老旧本地编码系统对接的极少数情况时，你依然可以显式传参覆盖默认行为：
+
+- 读取明确采用旧版系统编码的文件时，可传 `encoding="gbk"` 或 `encoding="locale"`（后者表示按当前操作系统区域编码打开）。
+- 如因兼容历史脚本确实需要全局回退旧行为，可通过启动参数 `-X utf8=0` 或环境变量 `PYTHONUTF8=0` 关闭（仅作背景了解，日常新代码不需要它）。
+
+## 本节小结
+
+- 流式读写或大文件处理一律使用 `with path.open(...) as f:`（或 `with open(...)`），确保离开作用域时自动关闭文件；大文件用 `for line in f:` 逐行读取。
+- 文本模式处理 `str`，二进制模式（加 `"b"`）处理 `bytes`，图片等非文本文件必须用二进制模式。
+- Python 3.15（PEP 686）使所有平台的文本文件 I/O 默认使用 UTF-8，彻底消除跨平台读写中文文本的编码隐患。
+
+<ConceptCheck
+  question="在 Python 3.15 的 Windows 环境里运行下面两行代码（假设 data.txt 此前不存在），哪项判断是正确的？"
+  code={`from pathlib import Path\n\nPath("data.txt").write_text("春风十里")\nprint(Path("data.txt").read_text())`}
+  options={[
+    {
+      id: "a",
+      label: "在 Windows 上没传 encoding，会默认按 GBK 读写",
+      explanation: "在 Python 3.15（PEP 686）中，文本文件 I/O 不再受 Windows 系统区域设置影响，默认编码统一为 UTF-8。",
+    },
+    {
+      id: "b",
+      label: "write_text 与 read_text 均以 UTF-8 读写并自动关闭文件，正常打印“春风十里”",
+      explanation: "正确。PEP 686 让全平台文本 I/O 默认采用 UTF-8，同时 Path.write_text() 与 read_text() 内部会在读写完毕后自动关闭文件。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "运行结束后必须手动调用 Path(\"data.txt\").close() 才会保存",
+      explanation: "Path 对象本身没有 close() 方法；read_text() 和 write_text() 已经内建了打开与关闭动作。",
+    },
+  ]}
+/>

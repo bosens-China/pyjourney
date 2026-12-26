@@ -1,0 +1,70 @@
+# 5.6 常见遍历技巧
+
+在日常代码里，你很少只是干巴巴地 `for x in items:`。更常遇到的是：“遍历时想顺便知道是第几项”“想把两个列表配成对一起遍历”或者“按某个字段排个序再遍历”。
+
+Python 在内置函数里直接备好了这几把瑞士军刀，用上它们之后，你几乎再也不需要手动维护 `i = 0` 计数器。
+
+## 1. 需要序号时，用 `enumerate()`
+
+不要再写 `i = 0; ... i += 1` 或 `range(len(items))`。需要一边拿编号一边拿元素时，直接套上 `enumerate()`：
+
+```python
+steps = ["安装 uv", "安装 Python", "运行脚本"]
+
+for index, step in enumerate(steps, start=1):
+    print(f"第 {index} 步：{step}")
+```
+
+`start=1` 可以直接把起始编号从 `0` 调成符合人类习惯的 `1`，再配合第 5.2 节学过的元组解包，每一轮直接拿到 `index` 和 `step`。
+
+## 2. 齐头并进遍历多组数据时，用 `zip()`
+
+假设姓名列表和成绩列表一一对应，想把它们按对凑在一起处理，用 `zip()` 把两条序列像拉链一样拉起来：
+
+```python
+names = ["林夏", "陈默", "周航"]
+scores = [92, 85, 88]
+
+for name, score in zip(names, scores, strict=True):
+    print(f"{name}: {score} 分")
+```
+
+强烈建议养成习惯，**默认给 `zip()` 加上 `strict=True`**。如果不加，当两个列表长度不小心差了一个元素时，`zip()` 会悄悄在较短的地方截断并正常结束，把 Bug 藏起来；加上 `strict=True` 后，只要长度不一致就会立刻抛出 `ValueError` 提醒你。
+
+## 3. 倒序与排序：`reversed()` 和 `sorted()`
+
+想倒着遍历列表但不改动原列表，用 `reversed(items)`；想排好序再遍历，用 `sorted(items)`：
+
+```python
+for item in reversed(["第一", "第二", "第三"]):
+    print(item)  # 依次输出：第三、第二、第一
+```
+
+遇到字符串或复杂数据时，`sorted()` 的 `key` 参数格外好用——传入一个能“提取排序依据”的函数名，Python 就会按这个依据排序，而不会真的修改原数据：
+
+```python
+words = ["Banana", "fig", "apple"]
+
+print(sorted(words, key=len))        # 按长度排序：['fig', 'apple', 'Banana']
+print(sorted(words, key=str.lower))  # 忽略大小写排序：['apple', 'Banana', 'fig']
+```
+
+注意看：`key=len` 和 `key=str.lower` 后面都**没有加括号**——我们是把函数本身作为“排序规则”交给 `sorted()`，而不是现在立刻调用它。
+
+## 4. 序列的字典序比较
+
+在 Python 里，相同类型的序列（比如元组和元组、列表和列表）可以直接用 `<`、`>` 比较大小。比较规则就像查英文字典一样（**字典序**）：先比第 0 个元素，分出胜负就结束；如果相等，再比第 1 个元素，以此类推：
+
+```python
+print((1, 2, 3) < (1, 2, 4))  # True：前两位相等，第 3 位 3 < 4
+print((2, 0) > (1, 999))      # True：第 1 位 2 > 1，后面不用再比
+```
+
+这个特性在排序时非常有用。比如要“先按分数从高到低排，分数相同再按姓名字母排”，只需要把比较字段组装成元组放进排序里（比如用 `(-score, name)`），Python 的元组字典序比较会自然替你搞定多级排序。
+
+## 本节小结
+
+- 遍历带编号使用 `enumerate(items, start=1)`，不必手写下标计数器。
+- 并行遍历多条序列使用 `zip(a, b, strict=True)`，用 `strict=True` 防止长度不齐被静默截断。
+- 倒序用 `reversed()`，非破坏性排序用 `sorted(..., key=...)`。
+- 序列之间默认按字典序逐项比较，常用于多条件排序。

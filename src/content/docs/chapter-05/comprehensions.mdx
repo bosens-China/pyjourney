@@ -1,0 +1,145 @@
+import { PythonCode } from "@/components/ui";
+import { ConceptCheck, StepDeck } from "@/components/interactive";
+
+# 5.5 推导式与生成器表达式
+
+把手头的一批数据做一次过滤、转换，再收进新的列表、集合或字典——这是编程里最常见的日常流水线。用普通 `for` 循环当然能写，但往往要提前建一个空容器，再一行行往里 `.append()`。
+
+Python 提供了一种更紧凑、读起来几乎像数学集合定义的写法：**推导式（Comprehension）**。
+
+## 从 `for` 循环到推导式，再到 Python 3.15 推导式解包
+
+看下面这个四步幻灯片，感受代码是如何从常规 `for` 循环一步步浓缩为推导式，并结合 **Python 3.15（PEP 798）的推导式内解包** 一行完成拍平与合并的：
+
+<StepDeck
+  title="推导式与 PEP 798 解包四步演进"
+  subtitle="点击「下一张」观察循环逻辑如何浓缩成一行清晰的数据变换"
+  slides={[
+    {
+      id: "loop",
+      badge: "第 1 步 · 传统循环",
+      title: "先建空列表，再循环筛选追加",
+      description: "逻辑直白，但需要 4 行代码和一次临时 .append() 调用。",
+      content: (
+        <PythonCode
+          code={`nums = [1, 2, 3, 4, 5, 6]\neven_squares: list[int] = []\nfor n in nums:\n    if n % 2 == 0:\n        even_squares.append(n * n)\n# 结果: [4, 16, 36]`}
+          showLineNumbers
+        />
+      ),
+    },
+    {
+      id: "list-comp",
+      badge: "第 2 步 · 列表推导式",
+      title: "用 [产出表达式 for 变量 in 序列 if 条件] 一行搞定",
+      description: "先把要留下的结果 n * n 写在最前面，随后说明元素从哪来、满足什么条件。",
+      content: (
+        <PythonCode
+          code={`nums = [1, 2, 3, 4, 5, 6]\neven_squares = [n * n for n in nums if n % 2 == 0]\n# 结果: [4, 16, 36]`}
+          showLineNumbers
+        />
+      ),
+    },
+    {
+      id: "dict-set-comp",
+      badge: "第 3 步 · 字典与集合推导式",
+      title: "换上花括号，直接生成 set 或 dict",
+      description: "写冒号 key: value 就是字典推导式，只写单个表达式就是集合推导式（自动去重）。",
+      content: (
+        <PythonCode
+          code={`words = ["apple", "tea", "apple", "pear"]\nunique_lens = {len(w) for w in words}        # {3, 4, 5}\nlen_map = {w: len(w) for w in words}        # {'apple': 5, 'tea': 3, 'pear': 4}`}
+          showLineNumbers
+        />
+      ),
+    },
+    {
+      id: "pep798",
+      badge: "第 4 步 · Python 3.15 PEP 798",
+      title: "在推导式里直接使用 * 和 ** 解包",
+      description: "Python 3.15 起可以直接在产出位置写 *row 或 **d，一行拍平二维列表或合并多份字典。",
+      content: (
+        <PythonCode
+          code={`rows = [[1, 2], [3, 4], [5]]\nflat = [*row for row in rows]               # [1, 2, 3, 4, 5]\n\ndicts = [{"a": 1}, {"b": 2}, {"a": 3}]\nmerged = {**d for d in dicts}               # {'a': 3, 'b': 2}`}
+          showLineNumbers
+        />
+      ),
+    },
+  ]}
+/>
+
+## Python 3.15 新语法：推导式与生成器中的解包（PEP 798）
+
+在过去，如果想把二维列表 `[[1, 2], [3, 4]]` 拍平成一维 `[1, 2, 3, 4]`，得写两层 `for`（`[x for row in rows for x in row]`），既拗口，顺序还很容易写反。
+
+从 **Python 3.15（PEP 798）** 开始，列表、集合、字典推导式以及生成器表达式都允许在最前面的产出表达式位置直接使用 `*` 或 `**` 解包：
+
+```python
+lists = [[1, 2], [3, 4], [5]]
+flat = [*row for row in lists]          # [1, 2, 3, 4, 5]
+
+sets = [{1, 2}, {2, 3}, {3, 4}]
+merged_set = {*s for s in sets}         # {1, 2, 3, 4}
+
+dicts = [{"a": 1}, {"b": 2}, {"a": 3}]
+merged_dict = {**d for d in dicts}      # {'a': 3, 'b': 2}
+
+stream = (*row for row in lists)        # 生成器表达式同样支持
+```
+
+语义非常直觉：遍历外层每一项，同时把它的元素或键值对直接“铺开”放进最终容器里。
+
+## 可读性红线：什么时候退回普通 `for` 循环
+
+推导式追求的是**一眼读懂**，而不是比赛谁把更多逻辑塞进同一行。
+
+经验标准很明确：**一个推导式里最多放 1 个 `for` 和 1 个简单的 `if`（或者双层简单迭代）。一旦需要两层以上复杂嵌套、带多重分支或长长的表达式，请毫不犹豫地退回普通 `for` 循环。** 清晰永远胜过炫技。
+
+## 生成器表达式：把 `[...]` 换成 `(...)`
+
+把列表推导式外面的方括号换成圆括号，你就得到了**生成器表达式（Generator Expression）**：
+
+```python
+total = sum(n * n for n in range(1, 100_001))
+```
+
+这行代码妙在哪里？如果写成 `sum([n * n for n in range(...)])`，Python 会先在内存里老老实实造出一张十万个数字的大列表，算完总和后再扔掉。而生成器表达式**不会提前造出整个列表**，它按需每次只算出 1 个数交给 `sum()`，算完即弃，几乎不占额外内存。
+
+（当生成器表达式作为函数调用的**唯一参数**时，比如上面的 `sum(...)` 或 `any(...)`、`all(...)`，外面不用再多套一层圆括号。）
+
+但生成器表达式有一个必须记住的脾气：**它是一次性的，跑完一次就会耗尽。**
+
+```python
+gen = (x * 10 for x in [1, 2, 3])
+print(list(gen))  # [10, 20, 30]
+print(list(gen))  # [] —— 已经被取空了，第二次什么都拿不到
+```
+
+如果你需要反复多次遍历同一份结果，还是老老实实先存成 `list`。
+
+## 本节小结
+
+- 列表、集合、字典推导式能用 1 行清晰表达“映射 + 过滤”的数据变换；逻辑过复杂时应退回普通 `for` 循环。
+- Python 3.15（PEP 798）支持在推导式和生成器表达式头部直接用 `*` 与 `**` 解包，一行完成拍平与合并。
+- 生成器表达式 `(expr for ...)` 惰性逐个产出元素、节省内存，但只能完整遍历一次。
+
+<ConceptCheck
+  question="在 Python 3.15 中运行下面这段代码，最后两次 print 的输出分别是什么？"
+  code={`groups = [[10, 20], [30]]\ngen = (*g for g in groups)\nprint(list(gen))\nprint(list(gen))`}
+  options={[
+    {
+      id: "a",
+      label: "两次都输出 [10, 20, 30]",
+      explanation: "生成器表达式不是列表，它会随着迭代逐步消耗，跑完第一遍后就空了。",
+    },
+    {
+      id: "b",
+      label: "第一次输出 [10, 20, 30]，第二次输出 []",
+      explanation: "正确。PEP 798 让 (*g for g in groups) 逐个解包产出 10、20、30；第一次 list(gen) 把生成器耗尽后，第二次再转列表只能得到空列表 []。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "报错 SyntaxError，因为生成器表达式里不能写 *g",
+      explanation: "从 Python 3.15（PEP 798）起，列表/集合/字典推导式和生成器表达式均已正式支持 * 与 ** 解包。",
+    },
+  ]}
+/>

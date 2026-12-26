@@ -1,0 +1,141 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 14.1 日期、时间与时区安全
+
+业务代码里只要出现时间计算，就很容易踩坑：服务器日志显示下午两点，本地数据库存的却是早上六点；或者夏令时切换那一天，账单统计突然少算了一小时。
+
+问题的根源几乎总是同一件事：**把“带时区的绝对时刻”和“不带时区的本地钟表读数”混为一谈。**
+
+## 认识 `datetime` 的四块拼图
+
+标准库 `datetime` 模块把日历与时间拆成四个职责清晰的类型，配合 `zoneinfo` 模块即可覆盖绝大多数时间处理场景：
+
+- **`date`**：只记录年、月、日（如 `2026-09-01`），适合生日、账单日。
+- **`time`**：只记录一天内的时、分、秒、微秒，适合营业时间段。
+- **`datetime`**：同时记录日期与时间，是最常用的时间点对象。
+- **`timedelta`**：表示两个时间点之间的时间差，支持加减运算。
+
+```python
+from datetime import UTC, date, datetime, timedelta
+
+today = date(2026, 9, 1)
+deadline = today + timedelta(days=14)
+print(deadline.isoformat())  # 2026-09-15
+
+now_utc = datetime.now(UTC)
+later = now_utc + timedelta(hours=3, minutes=30)
+print(later.isoformat())
+```
+
+获取当前 UTC 时间请始终写 `datetime.now(UTC)`。早期教程常见的无参 `utcnow()` 返回的是不带时区信息的“天真时间”，已属于过时做法，现代代码不再使用。
+
+## 简单时间 vs 感知时间
+
+Python 把 `datetime` 对象明确分为两类：
+
+- **简单时间（naive）**：`dt.tzinfo is None`。它只是一串数字，比如“2026 年 9 月 1 日 14:00”，无法判断这是北京的下午两点还是伦敦的下午两点。
+- **感知时间（aware）**：绑定了明确的 `tzinfo`（如 `UTC` 或 `ZoneInfo("Asia/Shanghai")`），在时间轴上对应唯一确定的物理瞬间。
+
+两类对象在 Python 中**不能直接比较大小，也不能相减**，解释器会直接抛出 `TypeError`：
+
+```python
+from datetime import UTC, datetime
+
+naive = datetime(2026, 9, 1, 14, 0)
+aware = datetime(2026, 9, 1, 14, 0, tzinfo=UTC)
+
+# naive < aware  -> TypeError: can't compare offset-naive and offset-aware datetimes
+```
+
+这是刻意设计的安全护栏：强迫你在边界处显式声明时区，而不是悄悄按本地机器时间蒙混过关。
+
+## 用 `zoneinfo` 处理真实时区
+
+真实世界的时区远不止“东八区 `+08:00`”这么简单。许多地区有夏令时，某些城市在历史上还调整过标准偏移量。处理人类可读的地区时间，应当统一使用标准库 `zoneinfo.ZoneInfo` 提供的 IANA 时区数据库，而不是手写固定偏移量。
+
+```python
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+# 1. 构造带 IANA 时区的时间
+shanghai_tz = ZoneInfo("Asia/Shanghai")
+meeting = datetime(2026, 10, 31, 20, 0, tzinfo=shanghai_tz)
+
+# 2. 在不同时区之间安全转换（物理瞬间不变，本地读数变化）
+utc_time = meeting.astimezone(UTC)
+ny_time = meeting.astimezone(ZoneInfo("America/New_York"))
+
+print(meeting.isoformat())  # 2026-10-31T20:00:00+08:00
+print(utc_time.isoformat())  # 2026-10-31T12:00:00+00:00
+print(ny_time.isoformat())   # 2026-10-31T08:00:00-04:00
+```
+
+在执行跨夏令时切换的算术时，也要留意 `ZoneInfo` 的行为。当本地时钟在秋季回拨一小时，凌晨 `01:30` 会在同一天出现两次。`datetime` 通过 `fold` 属性（`0` 表示切换前，`1` 表示切换后）精确区分这两个时刻：
+
+```python
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+la_tz = ZoneInfo("America/Los_Angeles")
+first_1am = datetime(2026, 11, 1, 1, 30, tzinfo=la_tz, fold=0)
+second_1am = first_1am.replace(fold=1)
+
+print(first_1am.isoformat())   # 2026-11-01T01:30:00-07:00
+print(second_1am.isoformat())  # 2026-11-01T01:30:00-08:00
+```
+
+> **Windows 环境提示**：Linux 和 macOS 通常自带系统级 IANA 时区数据；在 Windows 上使用 `ZoneInfo` 时，如果系统缺少时区数据库，只需通过 `uv add tzdata` 安装官方维护的 `tzdata` 数据包，`zoneinfo` 会自动无缝回退读取。
+
+## 存储、交换与解析的黄金法则
+
+跨模块、跨网络或落盘存储时间数据时，遵守三条朴素规则可以省去绝大部分麻烦：
+
+1. **内部计算与存储一律用 UTC**：入库、日志、接口传输优先使用 `UTC` 感知时间。
+2. **展示层再转本地时区**：只有在把时间渲染给具体用户时，才调用 `.astimezone(ZoneInfo(user_tz))`。
+3. **优先用 ISO 8601 格式交换**：`.isoformat()` 与 `datetime.fromisoformat()` 原生支持完整时区偏移（包括末尾带 `Z` 的 UTC 字符串），比手写 `%Y-%m-%d` 模板更可靠。
+
+```python
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+def parse_and_format(raw_iso: str, target_tz: str) -> str:
+    dt = datetime.fromisoformat(raw_iso)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    local_dt = dt.astimezone(ZoneInfo(target_tz))
+    return local_dt.strftime("%Y-%m-%d %H:%M %Z")
+
+print(parse_and_format("2026-09-01T06:30:00Z", "Asia/Shanghai"))
+# 2026-09-01 14:30 CST
+```
+
+只有必须解析非标准格式（例如 `2026/09/01 14:30`）或输出定制排版时，再动用 `strptime` 与 `strftime`。
+
+## 本节小结
+
+- 优先使用 `datetime.now(UTC)` 获取当前 UTC 时刻，避免使用不带时区的 `datetime`。
+- naive 与 aware `datetime` 不可混用比较；内部与存储统一守住 UTC，展示时再用 `ZoneInfo` 转换。
+- 序列化和解析优先用 `isoformat()` 与 `fromisoformat()`。
+
+<ConceptCheck
+  question="下面这段代码运行时会发生什么？"
+  code={`from datetime import datetime\nfrom zoneinfo import ZoneInfo\n\nlocal_noon = datetime(2026, 9, 1, 12, 0)\nshanghai_noon = datetime(2026, 9, 1, 12, 0, tzinfo=ZoneInfo("Asia/Shanghai"))\n\ndiff = shanghai_noon - local_noon`}
+  options={[
+    {
+      id: "a",
+      label: "diff 等于 timedelta(0)，因为两个钟表读数都是 12:00",
+      explanation: "Python 不会猜测 naive datetime 的所属时区，不会把它默认视为上海时间。",
+    },
+    {
+      id: "b",
+      label: "抛出 TypeError，禁止将 aware datetime 与 naive datetime 直接相减",
+      explanation: "正确。local_noon 没有 tzinfo（naive），而 shanghai_noon 绑定了时区（aware），两者直接相减或比较都会触发 TypeError。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "local_noon 会自动按 UTC 计算，diff 等于 -8 小时",
+      explanation: "naive datetime 不会隐式等价于 UTC；如果需要以 UTC 解释它，必须显式写 replace(tzinfo=UTC)。",
+    },
+  ]}
+/>

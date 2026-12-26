@@ -1,0 +1,22 @@
+[
+  {
+    "type": "file",
+    "name": "names-and-objects",
+    "label": "2.1 给数据起名字"
+  },
+  {
+    "type": "file",
+    "name": "why-type-hints",
+    "label": "2.2 为什么需要类型标注"
+  },
+  {
+    "type": "file",
+    "name": "equality-identity-mutability",
+    "label": "2.3 相等、身份与可变性"
+  },
+  {
+    "type": "file",
+    "name": "none-and-truthiness",
+    "label": "2.4 空值 None 与真值判断"
+  }
+]

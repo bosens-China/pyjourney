@@ -1,0 +1,133 @@
+import { MatchFlowDiagram } from "@/components/diagrams";
+import { ConceptCheck } from "@/components/interactive";
+
+# 4.4 模式匹配
+
+当分支条件不再只是“大于 60 还是小于 60”，而是要检查一条指令的结构——比如“是不是一个包含两个数字的列表”“是不是一个带着 `"type": "click"` 字段的字典”——连写五六个 `elif` 会非常冗长。
+
+Python 提供了专门针对数据结构的分支语句：**`match / case`（结构化模式匹配）**。
+
+<MatchFlowDiagram />
+
+## 从字面值与“或”模式开始
+
+最简单的时候，`match` 可以按固定值分流，并用竖线 `|` 把多个匹配值并在一起，末尾的 `case _:` 负责兜底匹配剩余所有情况：
+
+```python
+def describe_status(code: int) -> str:
+    match code:
+        case 200:
+            return "请求成功"
+        case 401 | 403:
+            return "没有访问权限"
+        case 404:
+            return "找不到资源"
+        case _:
+            return f"其他状态码：{code}"
+```
+
+注意：**`match` 和传统的 `switch` 不同，没有“贯穿（fallthrough）”行为**。命中某一条 `case` 并执行完后，就会自动离开整个 `match`，不需要写 `break`。
+
+## 结构匹配：拆解序列、字典与捕获值
+
+`match` 真正的威力，在于它能**一边检查数据的形状，一边把里面的成分提取到变量里**。
+
+### 匹配序列（列表或元组）
+
+```python
+command = ["move", 10, 25]
+
+match command:
+    case ["quit"]:
+        print("退出程序")
+    case ["move", x, y]:
+        print(f"移动到坐标 ({x}, {y})")
+    case ["log", *messages]:
+        print(f"记录多条日志：{messages}")
+    case _:
+        print("无法识别的指令")
+```
+
+如果 `command` 刚好是长度为 3、且第 1 个元素为 `"move"` 的序列，第二条 `case` 就会匹配成功，并自动把 `10` 和 `25` 绑定给变量 `x` 和 `y`。带有星号 `*messages` 的写法还能顺手接住剩余的所有元素。
+
+### 匹配映射（字典）
+
+字典模式只需要写出你关心的关键字段，**输入字典里多余的其他键不会影响匹配**：
+
+```python
+event = {"type": "click", "x": 120, "y": 340, "timestamp": 170000}
+
+match event:
+    case {"type": "click", "x": x, "y": y}:
+        print(f"点击了位置 ({x}, {y})")
+    case {"type": "key", "code": key_code}:
+        print(f"按下了按键 {key_code}")
+    case _:
+        print("忽略其他事件")
+```
+
+哪怕 `event` 多了一个 `"timestamp"` 键，第一条 `case` 依然照常命中，精准取出 `x` 和 `y`。
+
+## 守卫条件：给 `case` 加上 `if`
+
+光靠结构还不够，有时还得对提取出来的值加一道数值条件，这叫做**守卫（Guard）**：
+
+```python
+match score:
+    case n if n >= 90:
+        print(f"优秀：{n}")
+    case n if n >= 60:
+        print(f"及格：{n}")
+    case _:
+        print("需要补考")
+```
+
+执行顺序是：**先匹配结构并绑定变量 `n`，再检查 `if` 后面的守卫条件**。只有守卫也为真，才算真正命中；如果守卫为假，就继续往下试下一条 `case`。
+
+## 最大易错点：裸变量名是“捕获”，不是“比较”
+
+这是初用 `match` 时十个人里有九个会踩的坑。看下面这段看起来很合理的代码：
+
+```python
+target = 404
+code = 200
+
+match code:
+    case target:  # 危险！这里不会比较 code == 404
+        print(f"命中了：{target}")
+```
+
+运行这段代码，它居然会打印出 `命中了：200`。
+
+为什么？因为在 `case` 后面单独写一个不带点号的名字（比如 `target`），在模式匹配语法里叫做**捕获模式（Capture Pattern）**——它的意思不是“拿 `code` 去和变量 `target` 的值做比较”，而是**“无论 `code` 是什么都一定匹配成功，并把 `code` 的值赋给新变量 `target`”**。
+
+如果你想拿一个已有的常量值做匹配，必须给它加上**点号**（比如放进枚举类 `HttpStatus.NOT_FOUND` 或对象属性 `obj.target` 里），带点号的名字在 `match` 里才会被当成“取值比较”而非“变量捕获”。否则，单纯比较两个变量的值，直接用 `if code == target:` 最清楚。
+
+## 本节小结
+
+- `match / case` 自上而下尝试结构匹配，命中第一条后即结束，不需要写 `break`。
+- 支持字面值、`a | b` 组合、序列拆解（含 `*rest`）、字典部分键匹配与 `if` 守卫条件。
+- `_` 是通配符，匹配任意值且不绑定变量；而普通裸名字（如 `case target:`）会直接把值捕获进同名变量，不会做相等比较。
+
+<ConceptCheck
+  question="执行下面这段代码，最后打印出的结果是什么？"
+  code={`expected = 100\nactual = 200\n\nmatch actual:\n    case expected:\n        print(f"匹配到：{expected}")\n    case _:\n        print("未命中")`}
+  options={[
+    {
+      id: "a",
+      label: "未命中",
+      explanation: "case expected 里的 expected 是一个裸变量名，会作为捕获模式无条件匹配任何值，不会执行到 case _。",
+    },
+    {
+      id: "b",
+      label: "匹配到：200",
+      explanation: "正确。case expected 把 actual 的值 200 重新捕获绑定给了 expected，所以匹配成功并打印“匹配到：200”。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "匹配到：100",
+      explanation: "捕获模式会把被匹配对象 actual 的值（200）覆盖赋给 expected。",
+    },
+  ]}
+/>

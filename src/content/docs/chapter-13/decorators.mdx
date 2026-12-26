@@ -1,0 +1,125 @@
+import { DecoratorOrderDiagram } from "@/components/diagrams";
+import { ConceptCheck } from "@/components/interactive";
+
+# 13.1 装饰器的本质
+
+写业务代码时，我们经常想给十几个函数统一加上计时、日志或权限检查。如果直接把逻辑复制粘贴进每个函数体，代码立刻变得臃肿；一旦要改格式，还得逐个修改。
+
+第 6 章我们学过，**函数在 Python 里是一等对象——既能当参数传进另一个函数，也能在函数内部现造一个新函数返回出来**。把这两件事结合起来，就得到了 Python 最具辨识度的包装机制：**装饰器（Decorator）**。
+
+## `@` 语法糖背后只有一行重新赋值
+
+先忘掉 `@` 符号，看一个最朴素的包装函数 `timer`：
+
+```python
+import time
+from collections.abc import Callable
+from functools import wraps
+
+def timer[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    @wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        start = time.perf_counter()
+        result = func(*args, **kwargs)
+        cost = (time.perf_counter() - start) * 1000
+        print(f"{func.__name__} 耗时 {cost:.2f} ms")
+        return result
+    return wrapper
+```
+
+如果你写：
+
+```python
+@timer
+def fetch_data() -> str:
+    return "ok"
+```
+
+Python 解释器在**定义完 `fetch_data` 的那一刻**，所做的事情完全等价于下面这句普通的重新绑定：
+
+```python
+fetch_data = timer(fetch_data)
+```
+
+也就是说，`@timer` 并没有修改原函数体哪怕一个字节，而是把原函数送进 `timer`，再用返回出来的内层闭包函数 `wrapper` 顶替了原来的名字 `fetch_data`。之后每次调用 `fetch_data()`，实际上都在调用 `wrapper()`，由 `wrapper` 在前后加上计时，再转手执行原函数并把返回值原样交出去。
+
+顺便注意签名里的 `[**P, R]`：这是 Python 3.12+ 原生的 `ParamSpec` 泛型写法，把原函数的参数结构 `P` 和返回值类型 `R` 完整穿透给 `wrapper`。经过这样标注，外部调用被装饰后的函数时，编辑器和 `ty` 依然能准确提示原来的参数列表。
+
+## 为什么必须写 `@wraps(func)`
+
+初学装饰器时，很多人会漏掉 `wrapper` 头顶的那句 `@functools.wraps(func)`。表面上看程序也能照常跑，但它会悄悄抹掉原函数的“身份证”：
+
+- 没有 `@wraps(func)` 时，`fetch_data.__name__` 会变成 `"wrapper"`，`fetch_data.__doc__` 也会变成 `None`。如果多个函数都套了同一个装饰器，排查日志、生成接口文档或运行测试框架时，所有函数全叫 `wrapper`，根本分不清谁是谁。
+- 加上 `@wraps(func)` 后，Python 会自动把原函数的 `__name__`、`__doc__`、类型注解等元数据复制到 `wrapper` 上，还会留下一条 `__wrapped__` 引用指向原始函数。
+
+**养成肌肉记忆：只要写装饰器，内层 `wrapper` 头顶第一行永远加上 `@wraps(func)`。**
+
+## 多个装饰器叠放时的顺序
+
+一个函数头上同时挂着 `@outer` 和 `@inner` 时，**定义阶段的包装顺序**和**运行阶段的执行顺序**正好相反，新手极易记混。对照下面这张两阶段图解，记住“定义时自下而上套壳，调用时从外向内剥洋葱”：
+
+<DecoratorOrderDiagram />
+
+把图里的过程还原成代码验证一下，立刻就能看清：
+
+```python
+from collections.abc import Callable
+from functools import wraps
+
+def outer[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    @wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        print("outer 前")
+        res = func(*args, **kwargs)
+        print("outer 后")
+        return res
+    return wrapper
+
+def inner[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    @wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        print("inner 前")
+        res = func(*args, **kwargs)
+        print("inner 后")
+        return res
+    return wrapper
+
+@outer
+@inner
+def greet() -> None:
+    print("hello")
+
+greet()
+# 依次输出：outer 前 -> inner 前 -> hello -> inner 后 -> outer 后
+```
+
+因为定义时等价于 `greet = outer(inner(greet))`，最靠近 `def greet()` 的 `@inner` 先把原函数包住，外层的 `@outer` 再把内层结果包在最外面。等到真正调用 `greet()` 时，控制流自然最先撞进最外层的 `outer`，层层深入到核心 `hello`，然后再按原路逐层退出。
+
+## 本节小结
+
+- `@deco` 只是函数定义完成后执行的 `func = deco(func)` 语法糖。
+- 编写装饰器务必在内部包装函数上添加 `@functools.wraps(func)` 保留原函数元数据，并可用 `[**P, R]` 保持类型签名透传。
+- 多个装饰器叠加时，定义阶段自下而上包裹，调用阶段从外向内进入、从内向外返回。
+
+<ConceptCheck
+  question="在下面这段叠加了两个装饰器的代码中，调用 run() 后屏幕上输出的顺序是什么？"
+  code={`def tag(name: str):\n    def deco(fn):\n        def wrapper():\n            print(f"enter {name}")\n            fn()\n            print(f"exit {name}")\n        return wrapper\n    return deco\n\n@tag("A")\n@tag("B")\ndef run() -> None:\n    print("body")\n\nrun()`}
+  options={[
+    {
+      id: "a",
+      label: "enter B → enter A → body → exit A → exit B",
+      explanation: "包装阶段确实是 B 先包、A 后包，所以 A 在最外层、B 在内层；调用时要从最外层进入，因此先打印 enter A。",
+    },
+    {
+      id: "b",
+      label: "enter A → enter B → body → exit B → exit A",
+      explanation: "正确。定义等价于 run = tag('A')(tag('B')(run))，A 包在最外层。调用 run() 时先进入 A，再进入 B，执行 body，最后依次退出 B 和 A。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "enter A → exit A → enter B → exit B → body",
+      explanation: "装饰器在 wrapper 内部调用了 fn()，会等内层函数和原函数全部跑完之后才执行 fn() 后面的 exit 语句。",
+    },
+  ]}
+/>

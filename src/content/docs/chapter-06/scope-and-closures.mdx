@@ -1,0 +1,118 @@
+import { ClosureObserver } from "@/components/interactive";
+import { ConceptCheck } from "@/components/interactive";
+
+# 6.4 作用域、命名空间与闭包
+
+前面几节一直在写函数，但还没有回答一个底层问题：函数里面起的名字和函数外面起的名字，为什么有时候同名却互不干扰，有时候又能跨越边界被内层函数记住？
+
+理解**命名空间**和**作用域**，就能彻底看透 Python 查找变量名的规则。
+
+## 命名空间与 LEGB 查找顺序
+
+你可以把**命名空间**想象成一张张“名字 → 对象”的对照表（本质上就像一本字典）。程序里同时存在好几张这样的表：每个函数调用时有自己的局部表，当前文件有一张全局表，Python 解释器本身还有一张内置表。
+
+当代码里出现一个名字（比如 `print(rate)`）时，Python 会严格按照 **LEGB** 四个层级由近及远逐层查找，找到第一个就停下：
+
+1. **L（Local，局部作用域）**：当前函数内部定义的参数和局部变量。
+2. **E（Enclosing，嵌套外层作用域）**：如果当前函数定义在另一个函数里面，会向外找外层函数的局部作用域。
+3. **G（Global，全局作用域）**：当前 `.py` 模块顶层定义的名字。
+4. **B（Builtins，内置作用域）**：`len`、`print`、`int`、`sentinel` 等 Python 自带的内置名称。
+
+如果四层都翻遍了还是找不到，Python 就会抛出熟悉的 `NameError`。
+
+```python
+tax_rate = 0.08  # Global
+
+def calc_total(price: float) -> float:  # price 在 Local
+    discount = 10.0                     # discount 在 Local
+    return round((price - discount) * (1 + tax_rate), 2)  # round 在 Builtins
+```
+
+在 `calc_total` 里，读取外层的 `tax_rate` 完全没问题；但只要你在函数体内写了 `tax_rate = 0.1` 这样的赋值语句，Python 就会在编译函数体时认定 `tax_rate` 是局部变量，而不会改动外面的全局变量。
+
+## 改写外层名字：`nonlocal` 与 `global`
+
+如果你确实需要在内层函数里**重新绑定**外层函数的变量，而不是新建一个同名局部变量，就需要显式声明 `nonlocal`：
+
+```python
+def make_counter():
+    count = 0
+
+    def step() -> int:
+        nonlocal count
+        count += 1
+        return count
+
+    return step
+
+
+c1 = make_counter()
+c2 = make_counter()
+print(c1(), c1(), c2())  # 1 2 1
+```
+
+至于针对模块顶层的 `global` 关键字，虽然语法上存在，但在现代工程中**尽量不要使用**——让函数通过参数接收输入、通过返回值交出结果，远比在函数里悄悄改写模块全局变量安全得多。
+
+## 闭包的本质：把外层状态带走
+
+仔细看上面的 `make_counter()`：外层函数 `make_counter()` 早就执行结束了，为什么每次调用 `c1()` 依然能记得上一次的 `count`，而且 `c1` 和 `c2` 各自计数、互不串台？
+
+这就是**闭包（Closure）**。当一个内层函数引用了外层函数的局部变量，并且被作为返回值带出外层函数时，Python 会把那个被捕获的自由变量打包存进一个独立的细胞格（cell）里，交给内层函数随身携带。每次调用工厂函数 `make_counter()`，都会生成一份全新的 cell，因此 `c1` 和 `c2` 各自拥有互不干扰的状态。
+
+试着点击下面的观察器按钮，分别调用 `c1()` 和 `c2()`，看它们如何沿着 LEGB 链命中各自专属的 E 层 cell。
+
+<ClosureObserver />
+
+## 循环中的闭包陷阱：延迟绑定
+
+理解了闭包会“引用外层变量所在的那格 cell”，就能避开另一个高频坑——**在循环里创建一系列函数**。
+
+```python
+# 陷阱：3 个函数共享同一个循环变量 i 的 cell
+funcs = [lambda: i for i in range(3)]
+print([fn() for fn in funcs])  # [2, 2, 2]
+```
+
+为什么不是 `[0, 1, 2]`？因为循环创建 3 个函数时，并没有立刻把 `i` 当时的数字烤死在里面，而是让它们都去读取外层那同一个名字 `i`。等到真正调用 `fn()` 时，循环早就跑完了，`i` 的最终值定格在 `2`，于是三个函数全打印出 `2`。
+
+如果确实需要在循环里把每次迭代的当前值固定下来，最清晰的做法是用一个辅助工厂函数（或者利用默认参数在定义时求值的特性）：
+
+```python
+def make_printer(value: int):
+    return lambda: value
+
+
+funcs = [make_printer(i) for i in range(3)]
+print([fn() for fn in funcs])  # [0, 1, 2]
+```
+
+## 本节小结
+
+- 名字查找严格遵循 **L → E → G → B** 顺序；在函数体内对名字赋值，默认会将其视为局部变量。
+- 闭包让内层函数随身携带外层作用域的自由变量，配合 `nonlocal` 可以更新这份私有状态。
+- 循环里构造闭包函数容易遭遇“延迟绑定”，通过辅助工厂函数为每次迭代生成独立作用域即可化解。
+
+<ConceptCheck
+  question="下面这段代码运行后会输出什么结果？"
+  code={`actions = []\nfor n in [10, 20, 30]:\n    actions.append(lambda: n * 2)\n\nprint([act() for act in actions])`}
+  options={[
+    {
+      id: "a",
+      label: "输出结果 1",
+      code: "[20, 40, 60]",
+      explanation: "lambda 内部引用的是循环变量 n 本身，而不是定义当下的值；等循环结束后再去调用，n 已经是 30。",
+    },
+    {
+      id: "b",
+      label: "输出结果 2",
+      code: "[60, 60, 60]",
+      explanation: "正确。三个 lambda 共享同一个循环作用域里的 n，真正执行 act() 时循环已结束，n 为 30，因此全部算出 60。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "抛出 UnboundLocalError",
+      explanation: "n 是 lambda 外层作用域里的可见变量，能够沿着作用域链正常找到，不会报错。",
+    },
+  ]}
+/>

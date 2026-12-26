@@ -1,0 +1,110 @@
+# 13.2 带参数装饰器与常见场景
+
+上一节的 `@timer` 不接收额外参数。但在实际开发中，我们经常希望在贴装饰器时顺手传进一个配置值——比如“最多重试 3 次”，或者“缓存最多保留 128 条”。
+
+要理解 `@retry(times=3)` 为什么比普通装饰器多了一层函数嵌套，只需把语法糖展开成普通赋值语句，一切就豁然开朗。
+
+## 多一层工厂函数的三层嵌套结构
+
+对比下面两种写法：
+
+- 无参装饰器 `@timer` 等价于：`fetch = timer(fetch)`
+- 带参装饰器 `@retry(times=3)` 等价于：**`fetch = retry(times=3)(fetch)`**
+
+先执行一次 `retry(times=3)`，它**并不直接接收目标函数**，而是返回一个现成的普通装饰器 `decorator`；紧接着 Python 再把这个返回的装饰器作用到下面的 `fetch` 函数上。
+
+搞清楚这两步调用顺序，三层嵌套的结构就不再难记：
+
+```python
+from collections.abc import Callable
+from functools import wraps
+
+def retry[**P, R](
+    times: int = 3,
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    def decorator(func: Callable[P, R]) -> Callable[P, R]:
+        @wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+            last_exc: Exception | None = None
+            for _ in range(times):
+                try:
+                    return func(*args, **kwargs)
+                except Exception as exc:
+                    last_exc = exc
+            assert last_exc is not None
+            raise last_exc
+        return wrapper
+    return decorator
+
+@retry(times=3)
+def call_remote() -> str:
+    ...
+```
+
+每一层只负责一件事：`retry` 收配置参数 `times`，`decorator` 收被包装的函数 `func`，`wrapper` 收实际调用时的 `*args` 和 `**kwargs`。如果你只需要默认重试 3 次，也**必须写成 `@retry()` 带上括号**——否则就会把函数本身错传成 `times` 参数。
+
+## 标准库里最实用的现成装饰器
+
+除了自己手写计时、重试、日志和权限拦截，标准库 `functools` 里自带的两个装饰器在日常工程中出现频率极高：
+
+### 1. `@functools.cache` 与 `@lru_cache`：纯函数结果缓存
+
+对于只依赖入参、没有副作用、且参数可哈希的纯函数（例如递归计算、正则或配置查表），加一行 `@cache` 就能把重复入参的结果直接缓存下来，瞬间跳过重复计算：
+
+```python
+from functools import cache, lru_cache
+
+@cache
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+@lru_cache(maxsize=256)
+def parse_rule(pattern: str) -> tuple[str, ...]:
+    return tuple(pattern.split(":"))
+```
+
+需要注意缓存的内存边界：**长驻服务里如果入参组合无穷无尽（比如带用户 ID 或时间戳），务必用 `@lru_cache(maxsize=...)` 限制容量上限**，避免缓存无限增长引发内存泄漏。
+
+### 2. `@functools.singledispatch`：按首个参数类型分派
+
+当一个函数要根据传入对象的类型走完全不同的格式化逻辑，又不想在一个大函数里堆满七八个 `if isinstance(...)` 分支时，`@singledispatch` 能把每个类型的处理逻辑拆成独立小函数：
+
+```python
+from functools import singledispatch
+
+@singledispatch
+def serialize(value: object) -> str:
+    return str(value)
+
+@serialize.register
+def _(value: list) -> str:
+    return "[" + ", ".join(serialize(x) for x in value) + "]"
+
+@serialize.register
+def _(value: dict) -> str:
+    pairs = (f"{k}={serialize(v)}" for k, v in value.items())
+    return "{" + ", ".join(pairs) + "}"
+
+print(serialize({"a": [1, 2]}))  # {a=[1, 2]}
+```
+
+后续即使在别的模块里新增自定义类型，也只需用 `@serialize.register` 补充一个分支，完全不用回去改动原来的 `serialize` 主函数。
+
+## 什么时候不要写装饰器
+
+装饰器擅长处理**横切关注点**——计时、日志、重试、缓存、路由注册、权限校验这些与核心业务正交的增强逻辑。
+
+但如果你发现：
+
+- 装饰器里强行塞了一大堆修改业务状态的代码，让函数本身到底干了什么变得扑朔迷离；
+- 或者只是为了“一段代码前后都要开关某个资源”（如连接、锁、临时环境变量），需要配对清理；
+
+前一种情况老老实实拆成普通辅助函数显式调用更清晰；后一种情况则属于下一节要讲的**上下文管理器（`with`）**的主场。
+
+## 本节小结
+
+- 带参数装饰器 `@deco(arg)` 等价于 `func = deco(arg)(func)`，本质上是一个“先收配置、再返回标准装饰器”的三层函数结构。
+- `@cache` / `@lru_cache(maxsize=...)` 适合给可哈希入参的纯函数做缓存；长驻服务优先指定 `maxsize` 防止内存无限涨大。
+- `@singledispatch` 支持按首个参数的类型分派不同实现，比堆砌长串 `isinstance` 更易扩展。

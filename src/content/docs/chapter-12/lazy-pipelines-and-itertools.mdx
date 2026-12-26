@@ -1,0 +1,170 @@
+import { StepDeck } from "@/components/interactive";
+import { PythonCode } from "@/components/ui";
+
+# 12.3 惰性管道与 `itertools` 精选
+
+如果数据只有几千条，直接用列表推导式全部算完放进内存最快、也最省心。但当输入变成一个 5 GB 的日志文件，或者需要从上百万条流式记录里只挑出前 10 条错误记录时，一次性把中间结果全装进 `list` 就会立刻撑爆内存。
+
+把上一节的生成器串联起来，**让每条数据像流水线上的零件一样“处理一条、放行一条”**，就能用几乎恒定的极小内存跑完海量数据。
+
+## 对比：整批列表 vs 惰性管道
+
+假设我们要从日志流里过滤出包含 `"ERROR"` 的行、去掉首尾空白、只取前 3 条输出。下面这组幻灯片对比了两种写法在执行过程与内存模型上的差异：
+
+<StepDeck
+  title="数据处理管道对比：急切列表 vs 惰性流式管道"
+  subtitle="切换幻灯片，观察中间列表如何产生内存膨胀，以及生成器管道如何按需拉取"
+  slides={[
+    {
+      id: "eager-list",
+      badge: "急切求值 · 中间列表",
+      title: "每一步都新建完整 list，提前把所有数据算完",
+      description: "即使最终只取前 3 条，前面两步依然不得不把全部 100 万行扫描并装进新列表。",
+      content: (
+        <PythonCode
+          showLineNumbers
+          code={`# 假设 lines 有 100 万行
+errors = [line for line in lines if "ERROR" in line]   # 分配整批列表 1
+cleaned = [line.strip() for line in errors]            # 分配整批列表 2
+top_three = cleaned[:3]                                # 只用到前 3 条`}
+        />
+      ),
+    },
+    {
+      id: "lazy-pipeline",
+      badge: "惰性管道 · 零中间列表",
+      title: "用生成器表达式 + islice 组成按需拉取流水线",
+      description: "定义阶段几乎零内存开销；islice 取满第 3 条后立刻停手，剩下的 99 万多行连读都不读。",
+      content: (
+        <PythonCode
+          showLineNumbers
+          code={[
+            "from itertools import islice",
+            "",
+            'errors = (line for line in lines if "ERROR" in line)   # 只是规则，尚未执行',
+            "cleaned = (line.strip() for line in errors)            # 串联下一级规则",
+            "top_three = list(islice(cleaned, 3))                   # 只拉取 3 条即停止",
+          ].join("\n")}
+        />
+      ),
+    },
+    {
+      id: "multi-stage",
+      badge: "工程封装 · 可读管道",
+      title: "复杂环节写成小型生成器函数，像搭积木一样串联",
+      description: "每个生成器函数只专注一件事（读取、过滤、解析），既容易单独测试，又保持 O(1) 内存占用。",
+      content: (
+        <PythonCode
+          showLineNumbers
+          code={[
+            "from collections.abc import Iterable, Iterator",
+            "from itertools import islice",
+            "",
+            "def iter_errors(lines: Iterable[str]) -> Iterator[str]:",
+            "    for line in lines:",
+            '        if "ERROR" in line:',
+            "            yield line.strip()",
+            "",
+            'with open("app.log") as f:',
+            "    for msg in islice(iter_errors(f), 3):",
+            "        print(msg)",
+          ].join("\n")}
+        />
+      ),
+    },
+  ]}
+/>
+
+这种由生成器层层串联起来的模式，是**“拉取驱动（Pull-based）”**：最下游的 `islice(..., 3)` 或 `for` 循环每次要一条数据，才会一级一级往上游伸手要一条，上一条处理完交给下一级后立刻可以被垃圾回收，永远不会在半路堆出庞大的临时容器。
+
+## `itertools` 精选工具箱
+
+Python 标准库的 `itertools` 模块全是 C 语言实现的高性能惰性迭代器积木。不需要死记全库二十多个函数，掌握下面这 6 个高频工具就足以覆盖绝大多数工程场景：
+
+### 1. `islice`：给任意迭代器做切片
+
+普通的切片语法 `seq[:5]` 只能用在支持下标的序列（如 `list`、`str`）上；生成器或文件对象没有下标，必须用 `itertools.islice(iterable, start, stop, step)`：
+
+```python
+from itertools import islice
+from pathlib import Path
+
+with Path("app.log").open() as f:
+    first_three = list(islice(f, 3))
+
+with Path("data.csv").open() as f:
+    for row in islice(f, 1, None):  # 跳过第 1 行表头，逐行处理其余全部
+        ...
+```
+
+### 2. `chain` 与 `chain.from_iterable`：首尾拼接多个可迭代对象
+
+想把几个列表或生成器依次接在一起遍历，不必写成 `a + b + c` 复制出一份新大列表：
+
+```python
+from itertools import chain
+
+merged = chain([1, 2], (3, 4), {5})
+print(list(merged))  # [1, 2, 3, 4, 5]
+
+nested = [[1, 2], [3, 4], [5]]
+print(list(chain.from_iterable(nested)))  # [1, 2, 3, 4, 5]
+```
+
+### 3. `batched`：按固定批次切分数据流
+
+批量写入数据库或分批调用外部接口时，以前往往要手写步长切片。Python 3.12+ 提供的 `itertools.batched` 一行就能按批吐出元组（Python 3.13+ 还支持 `strict=True` 要求最后一批必须满额）：
+
+```python
+from itertools import batched
+
+records = range(1, 8)
+for batch in batched(records, 3):
+    print(batch)
+# 依次输出：(1, 2, 3)、(4, 5, 6)、(7,)
+```
+
+### 4. `pairwise`：相邻两两配对滑动窗口
+
+计算相邻时间点差值、比较连续两条状态变化时，`pairwise` 会依次产出 `(s[0], s[1])`、`(s[1], s[2])`⋯⋯：
+
+```python
+from itertools import pairwise
+
+prices = [100, 105, 103, 110]
+diffs = [b - a for a, b in pairwise(prices)]
+print(diffs)  # [5, -2, 7]
+```
+
+### 5. `takewhile` 与 `dropwhile`：按条件截取或跳过前缀
+
+`takewhile(pred, it)` 会在条件第一次变成 `False` 时**立刻停止**（不是像 `filter` 那样扫完整条序列）；`dropwhile(pred, it)` 则是一直跳过直到条件首次不满足，然后把后面所有元素原样放行：
+
+```python
+from itertools import dropwhile, takewhile
+
+nums = [1, 3, 5, 8, 2, 4]
+print(list(takewhile(lambda x: x < 6, nums)))  # [1, 3, 5]（遇到 8 即停止）
+print(list(dropwhile(lambda x: x < 6, nums)))  # [8, 2, 4]（跳过前缀 1、3、5）
+```
+
+### 6. `groupby`：把相邻的同类元素分到同一组
+
+```python
+from itertools import groupby
+
+logs = [("api", 200), ("api", 500), ("auth", 200)]
+for service, group in groupby(logs, key=lambda item: item[0]):
+    codes = [code for _, code in group]
+    print(service, codes)
+# api [200, 500]
+# auth [200]
+```
+
+> **最容易踩的坑**：`itertools.groupby` **只合并连续相邻的相同键**，并不会像 SQL 的 `GROUP BY` 那样自动扫描全局去重合并。如果输入数据原本不是按分组键排好序的，务必先用 `sorted(data, key=...)` 排序后再交给 `groupby`。另外，每个 `group` 也是共享底层游标的迭代器，记得在进入下一轮外层循环前把当前 `group` 消费完。
+
+## 本节小结
+
+- 生成器函数、生成器表达式与 `itertools` 共同组成了惰性数据管道：按需拉取、零中间列表、支持无限流与早期截断。
+- `islice`、`chain`、`batched`、`pairwise`、`takewhile`/`dropwhile` 与 `groupby` 是标准库中最值得优先掌握的 6 个流式工具。
+- 使用 `groupby` 前若输入未按同一 `key` 排好序，需要先排序；而且不要把庞大的列表强行写进管道只为炫技，小数据直接用推导式往往更直白。

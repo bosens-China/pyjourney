@@ -1,0 +1,60 @@
+# 5.4 集合 `set`
+
+有时候，你拿到手的数据里混着大量重复项——比如一万条访问日志里的用户 IP、几十篇文章的标签——你既不关心它们的先后顺序，也不想同一个元素出现两次，只想知道：**“一共有哪些不重复的值？”** 以及 **“某个值在不在里面？”**
+
+这就是**集合（`set`）**最擅长的事。
+
+## 特点、创建与空集合陷阱
+
+`set` 是一组**无序、元素互不相同**的容器，同样要求里面的每个元素都是可哈希的（不能放列表或普通字典）。
+
+```python
+tags: set[str] = {"Python", "后端", "Python", "类型"}
+print(tags)  # {'Python', '后端', '类型'}：重复的 'Python' 自动去重
+```
+
+这里有一个新手必踩的写法陷阱：**一对空花括号 `{}` 创建的是空字典 `dict`，而不是空集合。** 想要一个空集合，必须明确写成 **`set()`**。
+
+```python
+empty_dict = {}     # dict
+empty_set = set()   # set
+```
+
+## 为什么查“在不在”用 `set` 特别快
+
+判断 `"admin" in users` 时，如果 `users` 是一个装着十万条数据的 `list`，Python 最坏情况下需要从头到尾翻遍十万个元素；而如果 `users` 是 `set`（或 `dict` 键），Python 会直接算出元素的哈希位置，**一步跳过去确认在不在**，几乎和总数无关。
+
+当需要频繁做成员判断或给列表去重时，把数据源放进 `set` 往往是最省力的提速手段。
+
+## 增删元素与四大集合运算
+
+向集合增删元素通常用下面三个方法：
+
+```python
+seen = {"a", "b"}
+seen.add("c")       # 添加元素（已存在则静默忽略）
+seen.discard("z")   # 删除元素（就算 "z" 不在里面也不会报错）
+# seen.remove("z")  # 如果元素不存在，.remove() 会抛出 KeyError
+```
+
+如果不确定元素在不在集合里、只想“有就删掉，没有就算了”，优先用 **`.discard()`**。
+
+数学课上学过的交集、并集、差集，在 Python 的 `set` 里只需要一个符号：
+
+```python
+backend = {"Alice", "Bob", "Carol"}
+frontend = {"Bob", "Dave"}
+
+print(backend | frontend)  # 并集（全员）：{'Alice', 'Bob', 'Carol', 'Dave'}
+print(backend & frontend)  # 交集（两边都在）：{'Bob'}
+print(backend - frontend)  # 差集（只在 backend）：{'Alice', 'Carol'}
+print(backend ^ frontend)  # 对称差集（只在其中一边）：{'Alice', 'Carol', 'Dave'}
+```
+
+如果还需要一个**不可变、可哈希的集合**（比如把它当成字典的键，或者放进另一个集合里），Python 还提供了内置的 **`frozenset`**，用法与 `set` 几乎一致，只是不能 `.add()` 或 `.discard()`。
+
+## 本节小结
+
+- `set` 自动去重且支持极快的 `in` 成员查询；空集合必须写 `set()`，不能写 `{}`。
+- 不确定元素是否存在时，删除优先用 `.discard()` 避免 `KeyError`。
+- 集合运算直接用运算符：并集 `|`、交集 `&`、差集 `-`、对称差集 `^`；需要不可变集合时用 `frozenset`。

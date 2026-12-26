@@ -1,0 +1,93 @@
+# 13.4 用 `contextlib` 编写上下文管理器
+
+上一节为了写一个计时器，我们定义了一个类、写了 `__init__`、`__enter__` 和一长串参数的 `__exit__`。但实际工程里，绝大多数上下文管理器只需要一两句准备工作和一两句清理工作——单独建一个类实在太重了。
+
+标准库 `contextlib` 让我们只用一个普通生成器函数，就能写出完全等价、甚至更不容易出错的上下文管理器。
+
+## `@contextmanager`：用 `yield` 切分进入与退出
+
+在生成器函数上贴一个 `@contextlib.contextmanager`，`yield` 就天然把函数劈成了上下两半：
+
+- `yield` **之前**的代码对应 `__enter__()`；`yield` 出去的值就是 `as` 绑定的对象。
+- `yield` **之后**的代码对应 `__exit__()` 的收尾工作。
+
+```python
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+@contextmanager
+def timer(label: str) -> Iterator[None]:
+    start = time.perf_counter()
+    try:
+        yield  # 暂停于此，把控制权交给 with 代码块内部
+    finally:
+        elapsed = (time.perf_counter() - start) * 1000
+        print(f"[{label}] 耗时 {elapsed:.2f} ms")
+
+with timer("批处理"):
+    sum(range(100_000))
+```
+
+注意代码里那组非常关键的 `try ... finally:`。
+
+很多新手第一次用 `@contextmanager` 时会忘记写 `try ... finally:`，把清理语句直接裸写在 `yield` 下面。结果一旦 `with` 代码块内部抛出异常，Python 会把那个异常重新扔回 `yield` 所在的行——如果没有 `try ... finally:` 兜底，**`yield` 后面的清理代码就会被直接跳过**。
+
+**记住这个固定模板：`@contextmanager` 里面凡是涉及资源清理，清理语句必须放在 `finally:` 块中。**
+
+## `contextlib` 里最常用的三个实用工具
+
+除了自己写 `@contextmanager`，`contextlib` 模块还内置了几个开箱即用的工具，能帮代码省掉大量样板结构。
+
+### 1. `suppress`：优雅地忽略预期内的特定异常
+
+删除一个可能不存在的临时文件时，以前很多人会写四行 `try / except FileNotFoundError: pass`。用 `contextlib.suppress` 一行就够，语义也更直白：
+
+```python
+from contextlib import suppress
+from pathlib import Path
+
+with suppress(FileNotFoundError):
+    Path("temp_cache.json").unlink()
+```
+
+同样要保持克制：`suppress` 只适合用来忽略**极少数明确可忽略的异常**（如 `FileNotFoundError`、`KeyError`），切忌把宽泛的 `Exception` 传进去。
+
+### 2. `ExitStack`：动态管理数量不定的资源
+
+`with (a, b):` 适合文件数量写死在代码里的情况。可如果手里有一个长度不确定的列表 `paths: list[Path]`，需要同时打开列表里的全部文件并在结束后统一关闭，静态 `with` 语法就写不出来了。
+
+这时把 `contextlib.ExitStack` 当成一根“动态资源收集架”：
+
+```python
+from contextlib import ExitStack
+from pathlib import Path
+
+def count_all_lines(paths: list[Path]) -> int:
+    with ExitStack() as stack:
+        files = [stack.enter_context(p.open("r")) for p in paths]
+        return sum(1 for f in files for _ in f)
+```
+
+每调用一次 `stack.enter_context(...)`，该资源就会被登记到栈上；无论中途打开第几个文件时出了错，还是函数正常返回，离开外层 `with ExitStack()` 时都会按逆序把所有已经打开的文件全部关掉。
+
+### 3. `chdir`：安全地临时切换工作目录
+
+写脚本或测试时，如果某段逻辑必须切到另一个目录下跑，跑完再切回来，千万别手动写两句 `os.chdir()`——中途一报错就再也切不回来了。直接用标准库的 `contextlib.chdir(path)`：
+
+```python
+from contextlib import chdir
+from pathlib import Path
+
+with chdir(Path("/tmp")):
+    print("当前工作目录已临时切换")
+# 离开 with 块后自动恢复到原来的工作目录
+```
+
+如果还需要在测试时临时截取标准输出，同模块里的 `contextlib.redirect_stdout` 也能以同样的 `with` 形态接管 `print()` 的去向。
+
+## 本节小结
+
+- 90% 的自定义上下文管理器优先用 `@contextlib.contextmanager` + `yield` 编写，比手写类简洁得多；清理逻辑务必包在 `try ... finally:` 中。
+- `suppress(Exc)` 替代冗长的 `try / except: pass`，精准忽略已知无害异常。
+- `ExitStack` 解决“运行时才知道要同时打开多少个上下文管理器”的动态清理难题；`chdir` 用于安全地临时切换工作目录。

@@ -1,0 +1,45 @@
+---
+pageType: custom
+search: false
+
+hero:
+  badge: 基于 Python 3.15 官方文档 · 5 卷 15 章
+  name: Python 漫游指南
+  text: 从零开始，读懂现代 Python
+  tagline: 只讲语言精华与唯一推荐写法。用纸质书般的阅读节奏与可交互图解，陪你从零基础平滑走向中级工程师。
+  image:
+    src:
+      light: /hero-cover.png
+      dark: /hero-cover-dark.png
+    alt: Python 漫游指南封面插画
+  actions:
+    - theme: brand
+      text: 开始阅读
+      link: /preface
+    - theme: alt
+      text: 直达第 1 章
+      link: /chapter-01/what-is-a-program
+
+features:
+  - title: 零基础平滑起步
+    details: 跨过官方教程“只面向程序员”的门槛，前几章把程序运行、报错与名字模型拆细讲透。
+    span: 3
+    link: /chapter-01/what-is-a-program
+  - title: 只推一种现代写法
+    details: 全面对标 Python 3.15，尽早引入类型标注，舍弃历史包袱，聚焦日常工程 90% 核心语法。
+    span: 3
+    link: /chapter-02/why-type-hints
+  - title: 可操控直觉图解
+    details: 告别枯燥刷题，在切片、闭包、迭代器与事件循环等节点配备可拖动、可步进的图解。
+    span: 3
+    link: /chapter-03/slicing
+  - title: AI 时代原生友好
+    details: 全站自动生成 llms.txt 与完整 Markdown 正文，既适合静心精读，也便于交给 AI 伴读查证。
+    span: 3
+    link: /preface
+---
+
+import { HomeLayout } from "@rspress/core/theme";
+import { HomeSections } from "@/components/home";
+
+<HomeLayout afterFeatures={<HomeSections />} />

@@ -1,0 +1,17 @@
+[
+  {
+    "type": "file",
+    "name": "iterables-and-iterators",
+    "label": "12.1 可迭代对象与迭代器协议"
+  },
+  {
+    "type": "file",
+    "name": "generators-and-yield",
+    "label": "12.2 生成器函数与 yield"
+  },
+  {
+    "type": "file",
+    "name": "lazy-pipelines-and-itertools",
+    "label": "12.3 惰性管道与 itertools 精选"
+  }
+]

@@ -1,0 +1,143 @@
+[
+  {
+    "type": "file",
+    "name": "preface",
+    "label": "写在前面：漫游 Python 世界"
+  },
+  {
+    "type": "section-header",
+    "label": "第一卷 · 初见编程"
+  },
+  {
+    "type": "dir",
+    "name": "chapter-01",
+    "label": "第 1 章 · 第一行代码与程序是如何运行的",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "dir",
+    "name": "chapter-02",
+    "label": "第 2 章 · 名字、对象与类型契约",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "dir",
+    "name": "chapter-03",
+    "label": "第 3 章 · 基础数据：数字与文本",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "section-header",
+    "label": "第二卷 · 组织数据与控制节奏"
+  },
+  {
+    "type": "dir",
+    "name": "chapter-04",
+    "label": "第 4 章 · 条件分支与循环",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "dir",
+    "name": "chapter-05",
+    "label": "第 5 章 · 容器与数据结构",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "section-header",
+    "label": "第三卷 · 封装、模块化与边界防御"
+  },
+  {
+    "type": "dir",
+    "name": "chapter-06",
+    "label": "第 6 章 · 函数与作用域",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "dir",
+    "name": "chapter-07",
+    "label": "第 7 章 · 模块、包与项目结构",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "dir",
+    "name": "chapter-08",
+    "label": "第 8 章 · 错误、异常与防御性思维",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "dir",
+    "name": "chapter-09",
+    "label": "第 9 章 · 文件读写与常见数据格式",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "section-header",
+    "label": "第四卷 · 抽象、类型与协议之美"
+  },
+  {
+    "type": "dir",
+    "name": "chapter-10",
+    "label": "第 10 章 · 面向对象的现代写法",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "dir",
+    "name": "chapter-11",
+    "label": "第 11 章 · 现代类型系统进阶",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "dir",
+    "name": "chapter-12",
+    "label": "第 12 章 · 迭代、生成与惰性求值",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "dir",
+    "name": "chapter-13",
+    "label": "第 13 章 · 包装机制：装饰器与上下文管理器",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "section-header",
+    "label": "第五卷 · 标准库精华与并发心智"
+  },
+  {
+    "type": "dir",
+    "name": "chapter-14",
+    "label": "第 14 章 · 标准库精华导览",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "dir",
+    "name": "chapter-15",
+    "label": "第 15 章 · 并发与异步：同时做多件事的心智模型",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "section-header",
+    "label": "附录 · 现代 Python 工程工具箱"
+  },
+  {
+    "type": "dir",
+    "name": "appendix",
+    "label": "附录 · 现代 Python 工程工具箱",
+    "collapsible": true,
+    "collapsed": false
+  }
+]

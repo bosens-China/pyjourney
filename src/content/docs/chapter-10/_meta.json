@@ -1,0 +1,22 @@
+[
+  {
+    "type": "file",
+    "name": "classes-and-instances",
+    "label": "10.1 类、实例与方法"
+  },
+  {
+    "type": "file",
+    "name": "dataclasses",
+    "label": "10.2 用 dataclass 建模数据"
+  },
+  {
+    "type": "file",
+    "name": "special-methods-and-decorators",
+    "label": "10.3 特殊方法与方法装饰器"
+  },
+  {
+    "type": "file",
+    "name": "composition-over-inheritance",
+    "label": "10.4 组合优于继承"
+  }
+]

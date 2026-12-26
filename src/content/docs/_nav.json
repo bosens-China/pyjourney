@@ -1,0 +1,42 @@
+[
+  {
+    "text": "前言",
+    "link": "/preface",
+    "activeMatch": "^/preface"
+  },
+  {
+    "text": "分卷导航",
+    "items": [
+      {
+        "text": "第一卷 · 初见编程（第 1–3 章）",
+        "link": "/chapter-01/what-is-a-program",
+        "activeMatch": "^/chapter-0[1-3]/"
+      },
+      {
+        "text": "第二卷 · 数据与控制流（第 4–5 章）",
+        "link": "/chapter-04/making-choices",
+        "activeMatch": "^/chapter-0[4-5]/"
+      },
+      {
+        "text": "第三卷 · 函数、模块与边界（第 6–9 章）",
+        "link": "/chapter-06/defining-functions",
+        "activeMatch": "^/chapter-0[6-9]/"
+      },
+      {
+        "text": "第四卷 · 抽象、类型与协议（第 10–13 章）",
+        "link": "/chapter-10/classes-and-instances",
+        "activeMatch": "^/chapter-1[0-3]/"
+      },
+      {
+        "text": "第五卷 · 标准库与并发（第 14–15 章）",
+        "link": "/chapter-14/datetime-and-zoneinfo",
+        "activeMatch": "^/chapter-1[4-5]/"
+      }
+    ]
+  },
+  {
+    "text": "附录",
+    "link": "/appendix/uv-and-pyproject",
+    "activeMatch": "^/appendix/"
+  }
+]

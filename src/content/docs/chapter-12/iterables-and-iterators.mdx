@@ -1,0 +1,92 @@
+import { ConceptCheck, IteratorCursorExplorer } from "@/components/interactive";
+
+# 12.1 可迭代对象与迭代器协议
+
+在 Python 里，无论是列表、字典、字符串，还是打开的文件、生成器，统统都可以直接塞进 `for x in obj:` 里遍历。
+
+之所以能做到如此统一，靠的不是什么特权语法，而是一套只有两个方法的极简约定——**迭代器协议（Iterator Protocol）**。
+
+## `for` 循环的幕后真相
+
+当你写下 `for x in nums:` 时，Python 在底层实际上在做两件事：
+
+1. 先调用内置函数 `iter(nums)`（背后触发 `nums.__iter__()`），拿到一个**迭代器对象**。
+2. 不断调用内置函数 `next(it)`（背后触发 `it.__next__()`）往外取元素，直到迭代器抛出 `StopIteration` 异常，`for` 循环便安静收尾退出。
+
+```python
+nums = [10, 20]
+it = iter(nums)
+
+print(next(it))  # 10
+print(next(it))  # 20
+# 再调用一次 next(it) 就会抛出 StopIteration
+```
+
+正因为如此，Python 把能放进 `for` 的对象严格分成两个角色，分清它们能帮你避开无数莫名其妙的“数据突然变空”问题：
+
+- **可迭代对象（Iterable）**：只要求实现 `__iter__()` 并返回一个新的迭代器。列表、元组、字典、集合、`str`、`range` 都是可迭代对象——它们本身保存数据（或生成规则），**每次被 `for` 遍历都会现发一个全新游标**，因此可以反复遍历无数遍。
+- **迭代器（Iterator）**：必须同时实现 `__next__()` 和 `__iter__()`（且**它的 `__iter__()` 必须返回 `self` 它自己**）。迭代器就像一个只能往前走、不能倒带的游标，**走完一次就彻底耗尽了**。
+
+## 动手观察：游标走完即空
+
+试着点击下面图解里的 `next(it)`，先把游标推到终点，再分别对比“对同一个迭代器执行 `for x in it:`”与“对原列表执行 `for x in nums:`”会发生什么：
+
+<IteratorCursorExplorer />
+
+这解释了一个常见疑问：为什么打开的文件 `f` 或生成器表达式 `gen` 遍历过一次之后，紧接着写第二个 `for` 循环却什么也读不出来？因为**它们本身就是迭代器**——第一次遍历已经把游标推到了末尾，第二次调用 `iter(it)` 拿到的还是它自己，自然立刻收到 `StopIteration`。
+
+## 自己写一个迭代器类
+
+了解协议后，任何一个自定义类都可以接入 `for` 循环、解包和 `list()`。下面实现一个从指定数字倒数的迭代器：
+
+```python
+from collections.abc import Iterator
+
+class Countdown:
+    def __init__(self, start: int) -> None:
+        self._current = start
+
+    def __iter__(self) -> Iterator[int]:
+        return self
+
+    def __next__(self) -> int:
+        if self._current <= 0:
+            raise StopIteration
+        value = self._current
+        self._current -= 1
+        return value
+
+for n in Countdown(3):
+    print(n)  # 依次输出 3、2、1
+```
+
+> **设计分界线**：如果你的类代表一个“可重复读取的容器”（比如自定义书架 `Bookshelf`），**千万不要图省事让容器自己的 `__iter__()` 返回 `self`**。否则两层嵌套 `for` 循环同时遍历同一个 `Bookshelf` 实例时，会互相抢同一个游标把状态搅乱。正确做法是让容器的 `__iter__()` 每次返回一个全新的迭代器对象（下一节用生成器函数写只需三行代码）。
+
+## 本节小结
+
+- 可迭代对象实现 `__iter__()`，负责在每次遍历时提供一个新的迭代器游标；迭代器实现 `__iter__()`（返回 `self`）与 `__next__()`，耗尽后抛出 `StopIteration`。
+- 对已经耗尽的迭代器再次执行 `for` 循环，会直接结束且没有任何输出。
+- `for` 循环、星号解包、`sum()`、`any()`、`list()` 等所有消费序列的语法，底层全部走同一套迭代器协议。
+
+<ConceptCheck
+  question="下面这段代码运行后，两行 print(list(...)) 分别会输出什么？"
+  code={`nums = [1, 2, 3]\nit = iter(nums)\nprint(list(it))\nprint(list(it))`}
+  options={[
+    {
+      id: "a",
+      label: "两行都输出 [1, 2, 3]",
+      explanation: "it 是通过 iter(nums) 得到的迭代器游标，而不是列表 nums 本身。第一次 list(it) 已经把游标消费到了终点。",
+    },
+    {
+      id: "b",
+      label: "第一行输出 [1, 2, 3]，第二行输出 []",
+      explanation: "正确。list(it) 内部会不断调用 next(it) 直到触发 StopIteration，把 it 彻底消耗殆尽；第二次再传同一个 it，拿到的只剩空列表 []。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "第二行会抛出 StopIteration 异常导致程序崩溃",
+      explanation: "直接手动调用 next(it) 才会把 StopIteration 抛到外层；list() 和 for 循环会自动接住 StopIteration 并正常返回当前已收集的结果（即 []）。",
+    },
+  ]}
+/>

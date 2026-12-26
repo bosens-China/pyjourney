@@ -1,0 +1,115 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 2.4 空值 `None` 与真值判断
+
+写程序经常要表达两种“缺席”：一种是“目前还没有答案，先留个空位”，另一种是“条件到底算成立还是不成立”。Python 为此准备了 `None` 和一套简洁的真值规则。
+
+## `None`：专门用来表示“没有值”
+
+当一个变量暂时还没有具体数据时，不要随便用 `-1` 或 `""` 去凑合，Python 提供了一个专门的单例对象 **`None`**（注意首字母大写）。它的意思很纯粹：**什么都没有，值缺失，或者尚未设置**。
+
+```python
+winner: str | None = None
+```
+
+判断一个变量是不是 `None`，全书只推荐这一种写法：
+
+```python
+if winner is None:
+    print("比赛尚未分出胜负")
+
+if winner is not None:
+    print(f"冠军是：{winner}")
+```
+
+为什么用 `is None`，而不用 `== None`？
+
+1. `None` 在整个 Python 进程里**永远只有一个唯一实例**，判断是不是它，用身份比较 `is` 最贴切、也最快。
+2. 以后你学到自定义类时，有些对象可能会重写 `==` 的规则导致误判，而 `is` 永远不可能被改写，稳妥得多。
+
+## 真值判断（Truthiness）：什么算假，什么算真
+
+写 `if` 条件时，后面未必非得是一个 `True` 或 `False`。事实上，Python 里的**任何对象**都可以直接放到 `if` 后面接受真假检验——这个特性叫**真值判断（Truthiness）**。
+
+规则极好记：**只有“空”或“零”才算假，其他几乎全算真。**
+
+Python 规定以下这些值在条件判断中被视为“假（Falsy）”：
+
+- 布尔假：`False`
+- 空值：`None`
+- 任何形式的数字零：`0`、`0.0`
+- 任何空字符串或空容器：`""`、`[]`、`()`、`{}`、`set()`、`frozendict()`
+
+除此之外的绝大多数对象——比如非零数字 `-1`、`42`，非空字符串 `"False"`（注意，这是带引号的文字，里面有 5 个字符，所以算真），非空列表 `[0]`（列表里有一个元素，哪怕那个元素是 `0`，列表本身也不空，所以也算真）——都被视为“真（Truthy）”。
+
+你可以随时用 `bool(对象)` 来验证它的真值：
+
+```python
+print(bool(""))      # False：空字符串
+print(bool("0"))     # True：非空字符串
+print(bool([]))      # False：空列表
+print(bool([0]))     # True：非空列表
+```
+
+## 最常用的写法与最容易踩的坑
+
+利用真值规则，检查“列表是不是空的”或者“字符串是不是空的”，不必写成 `if len(items) > 0:`，直接写下面这样更地道、更清晰：
+
+```python
+pending_tasks: list[str] = []
+
+if not pending_tasks:
+    print("今天任务已清空")
+```
+
+但真值判断有一个高频陷阱，新手和老手都容易栽进去：**当数字 `0` 或空字符串 `""` 本身就是合法数据时，不能直接用 `if value:` 代替 `if value is not None:`。**
+
+看这个例子：
+
+```python
+temperature: int | None = 0
+
+# 错误写法：会把 0 °C 误判为“没有温度数据”
+if temperature:
+    print(f"当前气温 {temperature} 度")
+else:
+    print("未获取到气温")
+
+# 正确写法：明确区分“0 度”和“缺失”
+if temperature is not None:
+    print(f"当前气温 {temperature} 度")
+```
+
+`0` 度明明是一个实实在在的气温读数，只因为 `0` 的真值为 `False`，第一段代码就把它丢进了 `else` 分支。只要某个值允许是 `None`，判断是否缺席就请老老实实写 `is not None`。
+
+## 本节小结
+
+- `None` 表示“没有值 / 尚未设置”，检查它永远使用 `is None` 或 `is not None`。
+- 在真值判断中，`False`、`None`、`0`、`0.0` 以及空字符串、空容器都视为假，其余对象默认视为真。
+- 区分语义：**判断容器是否为空**用 `if items:`；**判断可选值是否缺失**用 `if value is not None:`，防止把合法的 `0` 或 `""` 误判掉。
+
+<ConceptCheck
+  question="下面哪段代码能在 discount 等于 0 时，依然正确打印出“折扣：0 元”？"
+  code={`discount: int | None = 0`}
+  options={[
+    {
+      id: "a",
+      label: "直接利用真值判断",
+      code: "if discount:\n    print(f'折扣：{discount} 元')",
+      explanation: "0 的真值为 False，if discount: 不会进入分支，什么都不会输出。",
+    },
+    {
+      id: "b",
+      label: "用 is not None 显式判空",
+      code: "if discount is not None:\n    print(f'折扣：{discount} 元')",
+      explanation: "正确。0 不是 None，discount is not None 为 True，能够准确区分“0 元折扣”和“未设置折扣（None）”。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "判断不等于 False",
+      code: "if discount != False:\n    print(f'折扣：{discount} 元')",
+      explanation: "在 Python 中 0 == False 为 True，所以 0 != False 反而为 False（且风格上也不推荐与 False 用 != 比较）。",
+    },
+  ]}
+/>

@@ -1,0 +1,117 @@
+# 15.2 线程、进程与 Python 3.15 自由线程
+
+明确了 I/O 密集与 CPU 密集的差异后，接下来看如何把多任务真正派发出去。现代 Python 工程中，绝大多数多线程与多进程场景不需要自己手写裸线程或裸进程去拼装队列，标准库 **`concurrent.futures`** 提供了统一的高层执行器接口。
+
+## 用 `concurrent.futures` 统一编排线程池与进程池
+
+`concurrent.futures` 的核心优势在于接口完全对称：**`ThreadPoolExecutor`** 管理线程池，**`ProcessPoolExecutor`** 管理进程池，两者的提交、等待与异常回收写法几乎一模一样。
+
+### `ThreadPoolExecutor`：适合阻塞型 I/O 并发
+
+当你的函数内部调用了同步网络库或阻塞文件读写时，用线程池即可让多路 I/O 等待时间重叠起来：
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+import time
+
+def fetch_status(url: str) -> tuple[str, float]:
+    start = time.perf_counter()
+    time.sleep(0.3)  # 模拟同步网络请求等待
+    return url, round(time.perf_counter() - start, 2)
+
+urls = ["https://example.com/a", "https://example.com/b", "https://example.com/c"]
+
+with ThreadPoolExecutor(max_workers=3) as pool:
+    for url, cost in pool.map(fetch_status, urls):
+        print(f"{url} 完成，耗时 {cost} s")
+```
+
+使用 `with ThreadPoolExecutor(...) as pool:` 上下文管理器能保证退出代码块时自动等待所有已提交任务完成并回收线程资源。如果需要逐个获取最先完成的任务结果，可以改用 `pool.submit(...)` 拿到 `Future` 对象，再配合 `as_completed()` 消费。
+
+### `ProcessPoolExecutor`：多核并行计算
+
+每个进程拥有独立的 Python 解释器和内存空间，因此 `ProcessPoolExecutor` 能绕开单解释器限制，把计算任务真正分配到多个 CPU 核心上：
+
+```python
+from concurrent.futures import ProcessPoolExecutor
+
+def count_primes(limit: int) -> int:
+    total = 0
+    for n in range(2, limit):
+        if all(n % d != 0 for d in range(2, int(n ** 0.5) + 1)):
+            total += 1
+    return total
+
+def main() -> None:
+    targets = [20_000, 30_000, 40_000, 50_000]
+    with ProcessPoolExecutor() as pool:
+        results = list(pool.map(count_primes, targets))
+    print(results)
+
+if __name__ == "__main__":
+    main()
+```
+
+使用 `ProcessPoolExecutor` 有两个工程细节必须注意：
+
+1. **必须加 `if __name__ == "__main__":` 保护**：在 Windows 和 macOS 上，子进程会重新导入主模块；没有入口保护会导致子进程无限递归拉起新进程。
+2. **跨进程参数与返回值必须可序列化（`pickle`）**：函数本身定义在模块顶层，传入的简单数据与 `frozendict` 等标准对象都可以顺利跨进程传递；带局部状态的大对象则不适合频繁跨进程搬运，因为进程创建和序列化本身也有开销。
+
+在 **Python 3.15** 中，`ProcessPoolExecutor` 的故障诊断能力进一步提升：当工作子进程因为底层崩溃或外部信号异常终止时，抛出的报错信息会直接附带子进程的 **PID（进程号）与退出码（exit code）**，排查偶发崩溃不再像过去那样无从下手。
+
+## GIL 与 Python 3.15 自由线程的演进
+
+长期以来，提到 Python 多线程，绕不开的一个词是 **GIL（Global Interpreter Lock，全局解释器锁）**。
+
+在标准 CPython 解释器里，GIL 是一把保护内部对象引用计数的互斥锁。它规定**同一时刻只允许一个线程执行 Python 字节码**。这带来的直接影响是：
+
+- 在标准解释器里，I/O 线程在等待网络或磁盘时会主动释放 GIL，因此线程池跑 I/O 并发效果很好。
+- 但纯 Python 计算循环不会释放 GIL，开 8 个线程也只能轮流占用 1 个 CPU 核心，无法靠线程跑满多核。
+
+为了彻底突破这道约束，Python 社区近年来稳步推进 **自由线程（Free-Threading，即无 GIL 构建）** 路线：
+
+- **Python 3.13**：引入实验性的无 GIL 构建。
+- **Python 3.14**：将自由线程正式纳入官方支持。
+- **Python 3.15**：迈出关键工程化一步——通过 **PEP 803 引入支持自由线程的稳定 ABI（`abi3t`）**，让 C/Rust 扩展作者可以用同一套稳定二进制接口同时兼容标准解释器与无 GIL 构建；同时，**Python 3.15 官方 macOS 安装包默认提供自由线程构建支持**，显著降低了生态与开发者尝鲜门槛。
+
+随着自由线程走向成熟，未来在无 GIL 构建下运行纯 Python 计算时，多线程也能像多进程那样直接利用多个 CPU 核心，同时省去跨进程序列化大数据的内存开销。
+
+## 线程安全纪律：别让共享可变状态毁掉并发
+
+无论是在今天的多线程 I/O 中，还是在 Python 3.15 自由线程的多核并行中，只要多个线程共享同一份内存空间，就必须直面一个永恒的难题：**数据竞争（Data Race）**。
+
+哪怕像 `count += 1` 这样看起来只有一行、仿佛“一步完成”的操作，底层其实包含“读取旧值 → 加 1 → 写回新值”三个步骤。两个线程交错执行时，很容易把彼此的递增结果覆盖掉。
+
+守住线程安全的三条基本纪律是：
+
+1. **优先选择不共享，或共享不可变数据**：能把数据按任务隔离在各自局部变量里，就不要放进全局容器；必须共享配置或映射表时，优先使用不可变对象（如 `frozendict`、冻结的 `@dataclass(frozen=True)` 或 `tuple`），从根源上消除并发写入冲突。
+2. **必须共享可变状态时，用 `threading.Lock` 保护临界区**：把读写共享对象的最小代码段放进 `with lock:` 上下文里。
+3. **继续用 `ThreadPoolExecutor` 组织任务**：把任务拆分与结果收集交给执行器，自己只关注任务边界与锁粒度，不要在业务代码里手写几十个裸 `threading.Thread` 到处协调。
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+import threading
+
+lock = threading.Lock()
+completed = 0
+
+def work(item_id: int) -> int:
+    global completed
+    result = item_id * 2
+    with lock:
+        completed += 1
+    return result
+
+with ThreadPoolExecutor(max_workers=4) as pool:
+    results = list(pool.map(work, range(10)))
+
+print(completed, results)
+```
+
+把锁的范围压到最低——只在更新 `completed` 那一行加锁，计算阶段完全放开——既能保证数据准确，又不会把并发退化成串行排队。
+
+## 本节小结
+
+- 日常编排线程与进程优先使用 `concurrent.futures.ThreadPoolExecutor` 与 `ProcessPoolExecutor`。
+- 进程池需注意 `if __name__ == "__main__":` 保护与数据可序列化；Python 3.15 在工作进程崩溃时会直接给出 PID 与退出码。
+- Python 3.15 通过 `abi3t`（PEP 803）与官方 macOS 默认自由线程支持推动无 GIL 走向实用，但共享可变状态始终需要 `Lock` 或不可变数据约束。

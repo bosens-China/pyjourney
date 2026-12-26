@@ -1,0 +1,119 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 3.1 整数、浮点数与布尔值
+
+数字和“是或否”的判断，是每段程序最底层的数据原料。Python 的数字用起来非常符合直觉，但也藏着一两个和物理硬件有关的小脾气。
+
+## 整数 `int` 与浮点数 `float`
+
+在 Python 里，没有小数点的数叫**整数（`int`）**，带小数点的数叫**浮点数（`float`）**。写大数字时，为了方便眼睛分辨位数，Python 允许用下划线 `_` 做千位分隔：
+
+```python
+population: int = 14_000_000
+temperature: float = 36.5
+```
+
+与其他很多语言不同，Python 的整数没有“上限溢出”问题——哪怕是几十位、上百位的天文数字，只要内存装得下就能直接算。
+
+常用算术运算符有 7 个，平时最容易混的是两种除法：
+
+| 运算符 | 含义 | 示例与结果 |
+| --- | --- | --- |
+| `+` `-` `*` | 加、减、乘 | `7 * 3` → `21` |
+| `/` | 精确除法（**永远返回 `float`**） | `8 / 2` → `4.0` |
+| `//` | 向下整除（取商的整数部分） | `7 // 2` → `3`，`-7 // 2` → `-4` |
+| `%` | 取余数 | `7 % 2` → `1` |
+| `**` | 乘方 | `2 ** 10` → `1024` |
+
+注意看：`8 / 2` 的结果是 `4.0`，而不是 `4`。哪怕刚好整除，`/` 运算符也会给你返回一个浮点数。
+
+## 为什么 `0.1 + 0.2` 不等于 `0.3`
+
+在交互模式里试一下这行代码，几乎每个初学者都会愣一下：
+
+```python
+print(0.1 + 0.2)          # 0.30000000000000004
+print(0.1 + 0.2 == 0.3)   # False
+```
+
+这不是 Python 的 Bug。现代计算机底层采用二进制存储小数，就像十进制写不出精确的 `1/3`（`0.3333...`）一样，二进制也没法精确表示 `0.1` 和 `0.2`，只能存一个极度接近的近似值。
+
+遇到小数比较，请记住两条实用对策：
+
+1. **普通科学或日常计算**：不要直接用 `==` 比两个 `float`，改用标准库 `math.isclose()` 判断它们是否“足够接近”：
+
+```python
+import math
+
+print(math.isclose(0.1 + 0.2, 0.3))  # True
+```
+
+2. **涉及金额、税率或精确记账**：改用标准库 `decimal` 模块里的 `Decimal`，并且**用字符串传入数字**（避免先把误差带进 `float` 再转换）：
+
+```python
+from decimal import Decimal
+
+price = Decimal("0.1") + Decimal("0.2")
+print(price == Decimal("0.3"))  # True
+```
+
+## 布尔值 `bool` 其实是整数的“近亲”
+
+`bool` 只有两个值：`True` 和 `False`（注意首字母必须大写）。在 Python 里，**`bool` 其实是 `int` 的子类**——底层把 `True` 当成 `1`，把 `False` 当成 `0`。
+
+这个设计听起来有点意外，但在统计满足条件的数量时格外顺手：
+
+```python
+passed = [True, False, True, True]
+print(sum(passed))  # 3：直接数出有多少个 True
+```
+
+虽然 `True == 1`、`False == 0` 在逻辑上成立，但写代码时请保持语义清晰：需要数字就写 `1` 和 `0`，表达真假状态就老老实实写 `True` 和 `False`。
+
+## 常用数学与随机工具：`math` 与 `random`
+
+日常做算术、取整或抽样，不需要自己从头造轮子，Python 自带了两个非常轻便的标准库：
+
+```python
+import math
+import random
+
+print(math.sqrt(16))        # 4.0（开平方）
+print(math.floor(3.9))      # 3（向下取整）
+print(math.ceil(3.1))       # 4（向上取整）
+
+dice = random.randint(1, 6)             # 随机掷骰子（1 到 6 均包含）
+drink = random.choice(["美式", "拿铁"]) # 从列表随机选一个
+```
+
+> 安全提醒：`random` 模块适合做游戏抽奖、随机测试数据或洗牌，但它生成的是可预测的伪随机数。如果是生成登录令牌、临时密码或验证码，请改用标准库 `secrets`（第 14 章会专门介绍）。
+
+## 本节小结
+
+- 整数支持下划线分隔且没有位数上限；`/` 除法永远返回 `float`，`//` 表示向下整除。
+- 浮点数存在二进制表示误差，日常比对用 `math.isclose()`，金额等精确计算用 `Decimal("0.1")`。
+- `bool` 是 `int` 的子类，`True` 与 `False` 在数值上下文中分别等价于 `1` 和 `0`。
+- 常用数学计算看 `math`，普通随机抽样看 `random`。
+
+<ConceptCheck
+  question="在下面这段代码中，total 最终的值是多少？"
+  code={`flags = [True, True, False, True]\ntotal = sum(flags) + 10`}
+  options={[
+    {
+      id: "a",
+      label: "程序抛出 TypeError，因为布尔值不能和整数相加",
+      explanation: "bool 在 Python 中是 int 的子类，True 等价于 1，False 等价于 0，可以直接参与求和与加法。",
+    },
+    {
+      id: "b",
+      label: "13",
+      explanation: "正确。sum([True, True, False, True]) 按 1 + 1 + 0 + 1 计算得到 3，再加上 10 就是 13。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "14",
+      explanation: "列表里有一个 False，它等价于 0，所以列表之和是 3 而不是 4。",
+    },
+  ]}
+/>

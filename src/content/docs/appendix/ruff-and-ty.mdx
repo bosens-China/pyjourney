@@ -1,0 +1,137 @@
+import { Steps } from "@rspress/core/theme";
+import { ConceptCheck } from "@/components/interactive";
+
+# A.2 代码质量与类型检查：ruff 与 ty
+
+能跑通的代码，不等于好读、健壮、没有隐患的代码。未使用的导入、不一致的缩进风格、悄悄传入 `None` 却没做空值判断的函数调用——这些低级失误如果靠人工逐行 Code Review 去盯，既枯燥又容易漏掉。
+
+现代 Python 工具链把这两道防线交给了速度极快的静态分析双子星：**`ruff`**（代码风格检查与格式化）与 **`ty`**（静态类型检查）。两者都由 Astral 团队用 Rust 编写，零配置即可上手，运行一次往往只需要几毫秒。
+
+## `ruff`：代码规范检查与自动格式化
+
+`ruff` 把“挑刺（Lint）”和“排版（Format）”收拢进同一个工具里：
+
+```bash
+# 检查代码潜在问题（未使用变量、错误导入顺序、常见缺陷模式）
+uvx ruff check
+
+# 自动修复安全可修的问题
+uvx ruff check --fix
+
+# 统一全项目代码排版风格（引号、空行、折行对齐）
+uvx ruff format
+```
+
+在项目根目录的 `pyproject.toml` 中加上 `[tool.ruff]` 段落，就能让团队所有人的编辑器与命令行遵守完全一致的规矩：
+
+```toml filename="pyproject.toml"
+[tool.ruff]
+target-version = "py315"
+line-length = 88
+
+[tool.ruff.lint]
+# E/W: 基础风格规范，F: 逻辑与未使用符号检查，I: 导入排序，UP: 现代语法提示
+select = ["E", "F", "I", "UP"]
+```
+
+引入 `ruff` 后，开发时不再需要为“单引号还是双引号”“导入语句怎么分组排序”这类细节争论——保存文件或提交前跑一遍 `ruff format` 与 `ruff check`，一切自然对齐。
+
+## `ty`：在运行前拦住类型隐患
+
+第 2.2 节和第 11 章反复强调过一个事实：**Python 解释器运行代码时不会主动拦截类型错误。** 下面这段代码可以顺利通过语法解析，直到真正踩到那条分支才会炸出 `AttributeError`：
+
+```python filename="users.py"
+def format_username(name: str | None) -> str:
+    return name.strip().upper()  # 漏掉了 name is None 的收窄判断
+```
+
+**`ty`** 就是负责在不运行代码的前提下提前审阅这些类型契约的静态类型检查器（同时也能作为编辑器的语言服务器提供精准补全与跳转）。
+
+在项目目录里直接运行：
+
+```bash
+uvx ty check
+```
+
+`ty` 会立刻标出 `name` 可能为 `None`，提示你在调用 `.strip()` 之前先做类型收窄。补上判断后，`ty check` 才会静默通过：
+
+```python filename="users.py"
+def format_username(name: str | None) -> str:
+    if name is None:
+        return "GUEST"
+    return name.strip().upper()
+```
+
+如果需要针对项目设定检查基线（例如指定目标 Python 版本或调整特定规则级别），同样统一写在 `pyproject.toml` 的 `[tool.ty]` 下：
+
+```toml filename="pyproject.toml"
+[tool.ty.environment]
+python-version = "3.15"
+```
+
+## 日常自检工作流
+
+如果是长期开发的项目，建议把两者都放进开发依赖中，按以下三步把检查融入提交前习惯：
+
+<Steps>
+
+### 纳入开发依赖
+
+```bash
+uv add --dev ruff ty
+```
+
+### 检查与统一代码格式
+
+```bash
+uv run ruff check --fix
+uv run ruff format
+```
+
+### 核对静态类型契约
+
+```bash
+uv run ty check
+```
+
+</Steps>
+
+## 分工边界：为什么两个工具都要跑
+
+不少人初用时会疑惑：既然 `ruff` 和 `ty` 都能在运行前报错，能不能只用一个？
+
+两者的检查维度其实并不重叠：
+
+- **`ruff` 聚焦单文件与局部语法模式**：检查代码有没有未使用的变量、裸 `except:`、无效导入、排版格式不统一等问题，但它不做跨模块的类型流推断。
+- **`ty` 聚焦跨模块的类型契约与流分析**：追踪函数签名、`T | None` 类型收窄、`Protocol` 结构子类型是否匹配、返回值是否符合承诺。
+
+先跑 `ruff` 整理干净代码外观与明显坏味道，再跑 `ty` 核对类型契约，两步合起来只需要不到一秒。
+
+## 本节小结
+
+- `ruff check` 与 `ruff format` 负责语法坏味道检查与全项目统一排版，配置集中在 `[tool.ruff]`。
+- `ty check` 负责静态类型检查，把 `T | None` 漏判、参数签名不符和 `Protocol` 不匹配拦在运行之前。
+- 两者分工互补，建议结合 `uvx` 零门槛试用，并在团队项目中纳入开发依赖。
+
+<ConceptCheck
+  question="下列哪类问题最应该由 ty check 发现，而不是靠 ruff format 解决？"
+  code={`def discount(price: float, rate: float | None) -> float:\n    return price * rate`}
+  options={[
+    {
+      id: "a",
+      label: "缩进用了 2 个空格还是 4 个空格，以及字符串该用双引号还是单引号",
+      explanation: "引号风格与缩进排版属于格式化范畴，由 ruff format 负责。",
+    },
+    {
+      id: "b",
+      label: "rate 可能为 None，直接执行 price * rate 会在运行时引发 TypeError",
+      explanation: "正确。ty 负责追踪变量与参数的类型注解及空值可能性，能在代码运行前精准捕获 rate: float | None 未收窄的问题。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "文件顶部多了一行未使用的 import os",
+      explanation: "检查和清理未使用的导入属于 linter 职责，由 ruff check（规则 F401）负责。",
+    },
+  ]}
+/>

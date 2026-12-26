@@ -1,0 +1,116 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 8.3 主动抛出、自定义异常与异常链
+
+捕获异常是“防守”，而主动抛出异常（`raise`）则是“设立清晰的底线”。
+
+当函数收到了超出合同范围的参数，比如负数金额、空的用户编号，或者解析配置文件失败时，与其勉强返回一个容易被调用方当成正常值的 `-1` 或 `""`，不如**当场 `raise` 一个贴切的新异常，把问题暴露在第一现场**。
+
+## 主动抛出与原样再抛
+
+最基本的用法是构造一个内置异常实例并抛出，附上让人一眼看懂原因的提示信息：
+
+```python
+def set_discount(rate: float) -> float:
+    if not 0.0 < rate <= 1.0:
+        raise ValueError(f"折扣率必须在 (0, 1] 之间，收到 {rate}")
+    return rate
+```
+
+有时你在 `except` 块里接住了一个异常，只想顺手记一条日志，并不打算彻底消化掉它。这时可以直接写一个**不带任何参数的 `raise`**，把刚刚接住的原始异常原封不动地继续往上抛，保留完整堆栈：
+
+```python
+def process_item(raw: str) -> int:
+    try:
+        return int(raw)
+    except ValueError:
+        print(f"记录告警：无法解析条目 {raw!r}")
+        raise  # 原样继续向上抛出当前 ValueError
+```
+
+## 自定义业务异常
+
+内置的 `ValueError`、`RuntimeError` 很通用，但项目代码多了之后，调用方往往希望能区分“参数格式不对”和“配置文件损坏”或“余额不足”。
+
+在 Python 里定义自己的异常类非常简单——继承 `Exception` 即可，通常只需要两行代码：
+
+```python
+class ConfigError(Exception):
+    """配置文件缺失或格式不合法时抛出。"""
+```
+
+调用方就可以精准地写 `except ConfigError:`，而不会和程序里其他地方冒出来的普通 `ValueError` 混为一谈。
+
+## 用 `raise ... from` 保留完整异常链
+
+假设你写了一个读取配置的函数。底层 `json.loads()` 抛出了 `JSONDecodeError` 或 `OSError`，而你希望对外统一暴露更有业务语义的 `ConfigError`。如果直接写 `raise ConfigError("配置读取失败")`，原始异常会以“在处理上一个异常时又发生了另一个异常”的形式附着在上面；更清晰的做法是使用 **`raise ... from err` 显式建立因果链**：
+
+```python
+import json
+from pathlib import Path
+
+
+class ConfigError(Exception):
+    """配置文件解析失败。"""
+
+
+def load_config(path: Path) -> dict[str, object]:
+    try:
+        text = path.read_text()
+        return json.loads(text)
+    except (OSError, json.JSONDecodeError) as err:
+        raise ConfigError(f"无法加载配置文件：{path}") from err
+```
+
+`from err` 会把底层异常 `err` 存进新异常的 `__cause__` 属性中。最终打印出来的 Traceback 会清楚写出 `The above exception was the direct cause of the following exception:`——上面是业务层看得懂的 `ConfigError`，下面紧跟着底层最真实的故障现场（文件找不到还是 JSON 第几行少了个引号）。
+
+极少数情况下，底层异常纯粹是内部实现细节、对外展示反而会泄露敏感信息或制造干扰，可以用 `raise ConfigError("配置无效") from None` 刻意切断展示链路。
+
+## 用 `.add_note()` 附加上下文线索
+
+如果在捕获异常再往外抛的过程中，你**不想改变原来的异常类型**，只是想给它贴一张“便利贴”（比如加上当时正在处理哪一条数据、第几次重试），可以直接调用异常对象的 `.add_note()` 方法：
+
+```python
+def parse_records(rows: list[str]) -> list[int]:
+    result: list[int] = []
+    for idx, row in enumerate(rows, start=1):
+        try:
+            result.append(int(row))
+        except ValueError as err:
+            err.add_note(f"出错位置：第 {idx} 行，原始文本 {row!r}")
+            raise
+    return result
+```
+
+当这个 `ValueError` 冒到顶层时，Python 会在原始报错信息正下方紧接着打印出这行 note，既不破坏异常类型，又省去了手动包装一层新异常的麻烦。
+
+## 本节小结
+
+- 遇到非法输入尽早 `raise` 内置或自定义异常（继承自 `Exception`）；在 `except` 内记完日志想继续上报，写不带参数的 `raise`。
+- 用 `raise 新异常 from 原异常` 将底层错误转化为业务异常，同时完整保留故障因果链。
+- 需要给现有异常补充运行时上下文而不换壳时，调用 `err.add_note("...")`。
+
+<ConceptCheck
+  question="在 except OSError as err: 分支里把底层文件错误包装为自定义异常 ConfigError 时，哪种写法最能保留清晰的故障因果链？"
+  options={[
+    {
+      id: "a",
+      label: "写法 1",
+      code: 'raise ConfigError("读取失败") from err',
+      explanation: "正确。from err 显式将底层 OSError 关联为新异常的直接原因（__cause__），报错时既能看到业务语义，又能查到底层真实细节。",
+      correct: true,
+    },
+    {
+      id: "b",
+      label: "写法 2",
+      code: 'raise ConfigError("读取失败") from None',
+      explanation: "from None 会隐藏底层异常链，排查时就看不到具体是权限不足还是文件不存在了。",
+    },
+    {
+      id: "c",
+      label: "写法 3",
+      code: 'return ConfigError("读取失败")',
+      explanation: "return 只是把异常对象当普通返回值交出去，并不会中断执行或触发异常机制。",
+    },
+  ]}
+/>

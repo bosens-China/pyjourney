@@ -1,0 +1,109 @@
+import { PackageImportDiagram } from "@/components/diagrams";
+import { ConceptCheck } from "@/components/interactive";
+
+# 7.2 组织成包
+
+当模块数量从两三个增长到十几个时，平铺在同一个文件夹里又会开始显得凌乱。这时可以把职责相近的模块放进同一个文件夹，组成**包（Package）**。
+
+从本质上讲，**包就是装满 `.py` 模块的文件夹，而子包就是包里面嵌套的文件夹**。
+
+## 包的目录结构与 `__init__.py`
+
+以一个小型应用 `my_app` 为例，现代 Python 包的典型目录长这样：
+
+```text
+my_app/
+├── __init__.py
+├── utils.py
+└── sub/
+    ├── __init__.py
+    └── helper.py
+```
+
+目录里的 `__init__.py` 就像这个包的“门牌与前台”：
+
+- 它可以是一个**完全空白的文件**，用来明确告诉工具链和读者“这是一个常规 Python 包”。
+- 也可以在里面把散落在内部子模块的核心接口重新导出（例如 `from .utils import slugify`），让外部使用者直接写 `from my_app import slugify`，而不必关心内部文件以后会不会拆分搬家。
+
+配合 `__all__` 列表，包和模块还能清晰划出**公开边界**——只把真正希望外部使用的名字放进 `__all__`，内部辅助函数留在列表之外，代码补全和静态检查工具也会据此提示公开接口：
+
+```python filename="my_app/__init__.py"
+from .utils import slugify
+
+__all__ = ["slugify"]
+```
+
+## 绝对导入与相对导入
+
+当包里的某个模块（比如 `my_app/sub/helper.py`）要引用同一个包里的另一个模块（`my_app/utils.py`）时，有两种合法写法：
+
+- **绝对导入（推荐首选）**：从顶层包名写起，路径一眼看穿，把代码复制到别处也不容易迷路：
+
+  ```python filename="my_app/sub/helper.py"
+  from my_app.utils import slugify
+  ```
+
+- **相对导入**：用 `.` 表示当前包，`..` 表示上一级包，适合在大型包内部重构目录名时减少批量替换：
+
+  ```python filename="my_app/sub/helper.py"
+  from ..utils import slugify
+  ```
+
+需要记住一个限制：**相对导入只能在“作为包的一部分被导入”时生效**。如果你直接运行 `uv run my_app/sub/helper.py`，Python 会把它当成孤立脚本，遇到 `..utils` 就会报出 `ImportError: attempted relative import with no known parent package`。运行包内模块时，应该用 `-m` 以模块身份启动：`uv run -m my_app.sub.helper`。
+
+## 模块的双重身份：`__name__ == "__main__"`
+
+几乎所有实用的 Python 文件，既可能被别人 `import` 复用里面的函数，也可能被自己在命令行直接运行来做测试或当成工具入口。
+
+Python 给每个正在加载的模块都准备了一个内置变量 `__name__`，用来区分它当前的身份：
+
+- **直接运行这个文件时**（`uv run utils.py` 或 `uv run -m my_app.utils`）：Python 把它的 `__name__` 设为 `"__main__"`。
+- **被其他文件 `import` 时**（`import my_app.utils`）：它的 `__name__` 就是模块完整路径名 `"my_app.utils"`。
+
+利用这个差异，把只应在直接运行时触发的演示代码或命令行入口放进 `if __name__ == "__main__":` 块里，就能做到“被导入时安静提供函数，直接跑时自动干活”。
+
+<PackageImportDiagram />
+
+```python filename="my_app/utils.py"
+def slugify(text: str) -> str:
+    return text.strip().lower().replace(" ", "-")
+
+
+def main() -> None:
+    print(slugify("Modern Python 3.15"))
+
+
+if __name__ == "__main__":
+    main()
+```
+
+把入口逻辑收进 `main()` 函数再由 `if __name__ == "__main__":` 调用，还有一个额外好处：避免你在演示块里随手起名的临时变量不小心污染整个模块的全局命名空间。
+
+## 本节小结
+
+- 包是用目录组织的模块集合，配合 `__init__.py` 与 `__all__` 对外暴露整洁的公共接口。
+- 跨模块优先使用绝对导入（`from my_app.utils import slugify`）；运行包内模块时使用 `uv run -m 包.模块`。
+- 把程序入口保护在 `if __name__ == "__main__":` 内，让模块既能被安全导入，也能独立运行。
+
+<ConceptCheck
+  question="在 my_app/utils.py 中写了下面这段代码。当另一个文件 main.py 执行 import my_app.utils 时，终端会打印“ready”吗？"
+  code={`if __name__ == "__main__":\n    print("ready")`}
+  options={[
+    {
+      id: "a",
+      label: "不会打印，因为此时 utils.py 的 __name__ 是 \"my_app.utils\"",
+      explanation: "正确。只有直接运行 utils.py（或用 -m my_app.utils 运行）时，__name__ 才等于 \"__main__\"；被导入时条件为假，入口块自动跳过。",
+      correct: true,
+    },
+    {
+      id: "b",
+      label: "会打印，因为 import 会执行模块里的所有语句",
+      explanation: "import 确实会执行模块顶层语句，但 if __name__ == \"__main__\": 本身的判断结果是 False，所以里面的 print 不会执行。",
+    },
+    {
+      id: "c",
+      label: "会报错，因为模块里不能同时被导入又写 __main__ 判断",
+      explanation: "这正是 Python 最标准的模块入口写法，完全合法。",
+    },
+  ]}
+/>

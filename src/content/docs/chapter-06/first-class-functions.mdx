@@ -1,0 +1,75 @@
+# 6.5 函数作为一等对象
+
+在很多初学者的印象里，数字、字符串、列表是“数据”，而函数是“动作”，两者井水不犯河水。但在 Python 的世界里，**函数本身也是一个普通对象**。
+
+既然函数是对象（即“一等对象”），它就可以做任何普通数据能做的事：贴上名字标签、放进列表或字典、当作参数传给另一个函数，或者作为返回值被交出来。
+
+## 把函数放进容器和当作参数传递
+
+看一个非常贴近工程日常的场景：按不同的规则对一批文本做清洗或转换。有了“函数即对象”的视角，你不再需要写一串长长的 `if / elif` 分发器，直接用字典把名字和函数对应起来即可：
+
+```python
+from collections.abc import Callable
+
+
+def to_upper(text: str) -> str:
+    return text.strip().upper()
+
+
+def to_slug(text: str) -> str:
+    return text.strip().lower().replace(" ", "-")
+
+
+FORMATTERS: dict[str, Callable[[str], str]] = {
+    "upper": to_upper,
+    "slug": to_slug,
+}
+
+
+def apply_format(text: str, formatter: Callable[[str], str]) -> str:
+    return formatter(text)
+
+
+chosen = FORMATTERS["slug"]
+print(apply_format("  Modern Python  ", chosen))  # modern-python
+```
+
+注意两处细节：
+
+- `FORMATTERS` 里存的是 `to_upper` 而不是 `to_upper()`。**不带括号代表函数对象本身**，加上括号才代表立刻执行它。
+- 参数类型写的是 `Callable[[str], str]`（从 `collections.abc` 导入）。方括号里第一部分 `[str]` 是参数类型列表，第二部分 `str` 是返回值类型。如果要标注一个接收两个整数并返回整数的函数，就写成 `Callable[[int, int], int]`；如果参数列表不固定，也可以写成 `Callable[..., int]`。
+
+## `lambda` 匿名函数：只用来写短小的临时回调
+
+既然有些函数只用一次（比如传给 `sorted()` 当排序键），专门用 `def` 起一个名字反而显得啰嗦。这时可以用 `lambda` 写一个单行匿名表达式：
+
+```python
+users = [
+    {"name": "林深", "score": 88},
+    {"name": "知夏", "score": 95},
+    {"name": "远山", "score": 76},
+]
+
+ranked = sorted(users, key=lambda item: item["score"], reverse=True)
+print([u["name"] for u in ranked])  # ['知夏', '林深', '远山']
+```
+
+`lambda 参数: 表达式` 的语法故意受限：**冒号后面只能写一个表达式，不能写多行语句、循环或 `return`**，因为表达式的计算结果就是它的返回值。
+
+关于 `lambda` 的克制准则只有一条：**如果把匿名函数赋给了一个变量（比如 `add = lambda x, y: x + y`），或者超过一行还得靠换行硬凑，那就说明它该写成正经的 `def` 函数了。** `def` 函数有清晰的签名、类型标注和 Traceback 名字，排查问题时省心得多。
+
+## 用高阶函数做一次轻量组合
+
+当一个函数可以接收另一个函数作为参数，或者返回一个新函数时，它通常被称为**高阶函数**。Python 内置的 `sorted(..., key=...)`、`min(..., key=...)`、`max(..., key=...)` 都是这个思路的典型代表——它们自己负责通用算法骨架，把“怎么比较”这一小步留给你通过函数参数定制。
+
+> 写代码时如果发现两个函数主体流程几乎一模一样，只有中间一小步处理规则不同，不要复制粘贴整个函数——把那一小步抽成 `Callable` 参数传进去，两段重复代码立刻合并成一份。
+
+## 第 6 章小结
+
+至此，我们完成了“函数与作用域”这一章的全部核心内容：
+
+- 用 `def` 和现代类型签名定义函数，分清 `return` 交付数据与 `-> None` 执行动作；
+- 用 `/` 与 `*` 划清位置参数与关键字参数的边界，用 `*args` 与 `**kwargs` 收集不定参数；
+- 用 `| None = None` 规避可变默认参数串味，在 `None` 也是合法值时使用 Python 3.15 内置的 `sentinel`；
+- 用 LEGB 规则理解作用域与闭包，通过工厂函数避开循环里的延迟绑定陷阱；
+- 把函数当作普通对象来存放、传递与标注（`Callable`），并克制地把 `lambda` 留给简短的临时回调。

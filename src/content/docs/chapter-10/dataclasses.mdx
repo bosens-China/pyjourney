@@ -1,0 +1,211 @@
+import { ConceptCheck, StepDeck } from "@/components/interactive";
+import { PythonCode } from "@/components/ui";
+
+# 10.2 用 dataclass 建模数据
+
+上一节我们手写了 `__init__` 和展示方法，如果这个类还要支持打印调试、按值比较相等（`==`）、放进集合去重，或者避免实例字段被意外篡改，手写代码量就会迅速膨胀。
+
+在现代 Python 里，**90% 用来承载数据的类，根本不需要手写 `__init__`、`__repr__` 和 `__eq__`——直接用标准库 `dataclasses` 的 `@dataclass` 就够了。**
+
+## 为什么默认首选 dataclass
+
+只要在类上加一个 `@dataclass` 装饰器，并按普通类型标注的写法列出字段，Python 就会在定义类时自动生成构造、打印、比较等全套基础设施：
+
+```python
+from dataclasses import dataclass
+
+@dataclass
+class Point:
+    x: float
+    y: float
+
+p1 = Point(3.0, 4.0)
+p2 = Point(3.0, 4.0)
+print(p1)        # Point(x=3.0, y=4.0)
+print(p1 == p2)  # True（自动按字段值比较，而不是比较内存身份）
+```
+
+普通类如果不手写 `__eq__`，`p1 == p2` 默认只会返回 `False`（因为它们是两个不同的对象）；而不手写 `__repr__`，打印出来也只是一串内存地址。`@dataclass` 一次把这些枯燥的样板代码全部省掉，同时让所有字段名和类型一目了然。
+
+下面这张多步骤演示展示了如何从一份冗长的手写类，三步精简成现代工程中最稳妥的 `dataclass` 形态：
+
+<StepDeck
+  title="数据建模的四步演化：从手写样板到现代 dataclass"
+  subtitle="点击“下一张”，对比代码体积与工程安全性如何同步提升"
+  slides={[
+    {
+      id: "step-1",
+      badge: "第 1 步 · 传统手写",
+      title: "手写 __init__、__repr__ 与 __eq__",
+      description: "每增加一个字段都要同步修改三四个方法，既繁琐又容易漏改。",
+      content: (
+        <PythonCode
+          showLineNumbers
+          code={[
+            "class OrderItem:",
+            "    def __init__(self, sku: str, qty: int, price: float) -> None:",
+            "        self.sku = sku",
+            "        self.qty = qty",
+            "        self.price = price",
+            "",
+            "    def __repr__(self) -> str:",
+            '        return f"OrderItem(sku={self.sku!r}, qty={self.qty!r}, price={self.price!r})"',
+            "",
+            "    def __eq__(self, other: object) -> bool:",
+            "        if not isinstance(other, OrderItem):",
+            "            return NotImplemented",
+            "        return (self.sku, self.qty, self.price) == (other.sku, other.qty, other.price)",
+          ].join("\n")}
+        />
+      ),
+    },
+    {
+      id: "step-2",
+      badge: "第 2 步 · 基础 dataclass",
+      title: "声明字段即自动生成全套基础方法",
+      description: "只保留字段名与类型标注，可读性瞬间提升，但此时实例仍可被外部随意修改属性。",
+      content: (
+        <PythonCode
+          showLineNumbers
+          code={[
+            "from dataclasses import dataclass",
+            "",
+            "@dataclass",
+            "class OrderItem:",
+            "    sku: str",
+            "    qty: int",
+            "    price: float",
+          ].join("\n")}
+        />
+      ),
+    },
+    {
+      id: "step-3",
+      badge: "第 3 步 · 只读与内存优化",
+      title: "加上 frozen=True 与 slots=True",
+      description: "frozen=True 禁止创建后篡改字段并自动支持哈希；slots=True 省去每个实例的 __dict__，占用更小、访问更快。",
+      content: (
+        <PythonCode
+          showLineNumbers
+          code={[
+            "from dataclasses import dataclass",
+            "",
+            "@dataclass(frozen=True, slots=True)",
+            "class OrderItem:",
+            "    sku: str",
+            "    qty: int",
+            "    price: float",
+          ].join("\n")}
+        />
+      ),
+    },
+    {
+      id: "step-4",
+      badge: "第 4 步 · 完整工程配置",
+      title: "用 field(default_factory=...) 与 kw_only=True 封口边界",
+      description: "可变默认值使用 default_factory，多参数场景用 kw_only=True 强制传参写明名字，避免位置写反。",
+      content: (
+        <PythonCode
+          showLineNumbers
+          code={[
+            "from dataclasses import dataclass, field",
+            "",
+            "@dataclass(frozen=True, slots=True, kw_only=True)",
+            "class Order:",
+            "    order_id: str",
+            "    items: tuple[str, ...] = ()",
+            "    tags: list[str] = field(default_factory=list)",
+          ].join("\n")}
+        />
+      ),
+    },
+  ]}
+/>
+
+## 四个高频工程开关
+
+在实际项目里，`@dataclass` 最值得记住的是下面四个参数与工具函数，它们解决的都是真实故障点：
+
+### 1. `frozen=True`：把数据建模成不可变值
+
+加上 `frozen=True` 后，任何试图修改字段的操作（如 `p.x = 10`）都会直接抛出 `FrozenInstanceError`。此外，只要所有字段本身也可哈希，不可变 `dataclass` 实例就能直接作为字典的键或放进集合 `set`。
+
+当你需要基于一个不可变对象“改其中一个字段生成新副本”时，使用标准库的 `replace()`：
+
+```python
+from dataclasses import dataclass, replace
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    host: str = "127.0.0.1"
+    port: int = 8000
+
+prod = replace(Config(), host="api.example.com", port=443)
+print(prod)  # Config(host='api.example.com', port=443)
+```
+
+### 2. `slots=True`：更省内存，也更防手滑
+
+普通 Python 实例背后默认带一个字典 `__dict__` 来存属性，意味着即使字段固定，外部依然可以随手写 `p.typo = 1` 给它强行贴上不存在的新属性。打开 `slots=True` 后，实例改为使用紧凑的槽位存储：内存占用更小、属性读写更快，拼错字段名赋值时也会立刻抛出 `AttributeError`。
+
+### 3. `field(default_factory=...)`：拦截可变默认值
+
+在手写 `__init__` 时，`items: list[str] = []` 往往会埋下全员共享列表的隐患；而 `@dataclass` 更干脆——**如果在类体里直接写 `tags: list[str] = []`，定义类时就会立刻报错 `ValueError: mutable default <class 'list'> for field tags is not allowed`**。
+
+正确写法是交给 `field(default_factory=list)`，让每个实例在创建时现场调用一次 `list()`：
+
+```python
+from dataclasses import dataclass, field
+
+@dataclass(slots=True)
+class Task:
+    title: str
+    tags: list[str] = field(default_factory=list)
+
+t1 = Task("写文档")
+t2 = Task("跑测试")
+t1.tags.append("docs")
+print(t2.tags)  # [] —— 互不干扰
+```
+
+### 4. `kw_only=True`：多字段不再怕写错顺序
+
+当一个数据类有五六个字段（比如好几个 `bool` 或 `str`）时，位置传参非常容易写串行。开启 `kw_only=True` 后，构造实例时必须写明字段名（如 `Order(order_id="A1")`），代码审查时一眼就能看懂每个值的含义，也不会因为后续调整字段顺序而破坏调用方。
+
+## 数据建模时的简明建议
+
+- **只存字段或附带轻量计算方法**：优先使用 `@dataclass(frozen=True, slots=True)`；若字段较多，顺手加上 `kw_only=True`。
+- **确实需要在创建后逐步累积状态**：去掉 `frozen=True`，保留 `slots=True`，可变集合字段用 `field(default_factory=...)`。
+- **需要校验字段或衍生计算**：可以在 `dataclass` 中定义 `__post_init__(self) -> None` 做入参校验（若同时启用 `frozen=True`，需要用 `object.__setattr__(self, ...)` 设置衍生字段，或直接用下一节的 `@property` 动态计算）。
+
+## 本节小结
+
+- 90% 的数据建模类都应首选 `@dataclass`，省去 `__init__`、`__repr__` 与 `__eq__` 的重复劳动。
+- `frozen=True` 提供不可变性与可哈希能力，`replace()` 用于基于旧实例生成改过字段的新实例。
+- `slots=True` 降低内存并阻止误贴多余属性；`kw_only=True` 让多字段构造调用更清晰。
+- 列表、字典等可变默认值必须配合 `field(default_factory=list)`，不能直接写字面量 `[]`。
+
+<ConceptCheck
+  question="下面哪一段 dataclass 定义能够正常执行，并且保证每个新建实例拥有互不干扰的空标签列表？"
+  options={[
+    {
+      id: "a",
+      label: "直接在字段上写默认值 []",
+      code: "@dataclass\nclass Note:\n    tags: list[str] = []",
+      explanation: "dataclass 会主动拦截可变默认值，定义阶段就会直接抛出 ValueError。",
+    },
+    {
+      id: "b",
+      label: "通过 default_factory 传入工厂函数 list",
+      code: "@dataclass(slots=True)\nclass Note:\n    tags: list[str] = field(default_factory=list)",
+      explanation: "正确。每次创建 Note() 时都会重新调用一次 list()，为当前实例生成独立的空列表。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "把 list() 写在 default 参数里",
+      code: "@dataclass\nclass Note:\n    tags: list[str] = field(default=list())",
+      explanation: "field(default=list()) 在类定义时就求值了，等价于直接写 []，同样会被 dataclass 拦截报 ValueError。",
+    },
+  ]}
+/>

@@ -1,0 +1,113 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 10.1 类、实例与方法
+
+在前三卷里，我们一直用字典、列表和函数组织代码。当数据规模变小、逻辑集中时，这种方式足够直接；但一旦同一个概念既要携带**状态**，又要围绕这些状态执行**一组操作**，把数据和函数拆开传参就会越来越笨拙。
+
+**类（Class）的本质，就是把紧密相关的数据与行为绑在同一个命名空间里，再批量制造出独立的实例（Instance）。**
+
+## 定义类与初始化实例
+
+在 Python 中，`class` 用来声明一类对象的蓝图，而 `__init__` 则在每次创建新实例时负责把初始状态挂到实例身上：
+
+```python
+class BankAccount:
+    def __init__(self, owner: str, balance: float = 0.0) -> None:
+        self.owner = owner
+        self.balance = balance
+
+    def deposit(self, amount: float) -> None:
+        if amount <= 0:
+            raise ValueError("存款金额必须大于零")
+        self.balance += amount
+
+    def summary(self) -> str:
+        return f"{self.owner}: {self.balance:.2f} 元"
+
+alice = BankAccount("Alice", 100.0)
+alice.deposit(50.0)
+print(alice.summary())  # Alice: 150.00 元
+```
+
+这里的 `self` 并不是什么神秘关键字，它只是 Python 约定俗成的第一个参数名，代表**当前正在操作的那一个具体实例**。当你写下 `alice.deposit(50.0)` 时，Python 在幕后会自动把它改写成 `BankAccount.deposit(alice, 50.0)`——方法与普通函数唯一的区别，就是调用时自动绑定了 `self`。
+
+同样地，给 `__init__` 的参数和属性写上类型标注，既能让读者一眼看清对象持有哪些字段，也能让静态检查器 `ty` 核对每次创建实例与访问属性是否合法。
+
+## 类变量 vs 实例变量：最容易踩的遮蔽陷阱
+
+写在类体顶层、不在 `__init__` 里的名字叫做**类变量**；通过 `self.xxx = ...` 绑定的名字叫做**实例变量**。两者的查找顺序是：**先找实例自身，找不到再去所属的类上找**。
+
+如果类变量存的是数字、字符串这类不可变对象，通常不会出意外；一旦把可变容器（比如列表或字典）直接当成类变量，所有实例就会暗中共享同一份数据：
+
+```python
+class CartBad:
+    items: list[str] = []  # 类变量：所有实例共享这一个列表
+
+    def add(self, name: str) -> None:
+        self.items.append(name)  # 原地修改类变量，没有在 self 上新建属性
+
+a = CartBad()
+b = CartBad()
+a.add("咖啡")
+print(b.items)  # ['咖啡'] —— b 的购物车莫名其妙多了商品
+```
+
+:::warning 可变类变量会被所有实例暗中共享
+
+- **原地修改 vs 重新赋值**：`self.items.append(...)` 会沿着查找链找到类上的 `items` 并直接改动它，导致所有实例互相串数据；而 `self.items = ["咖啡"]` 只会在当前实例上贴一张新标签，从而“遮蔽”类变量，反而不影响其他实例。
+- **正确做法**：凡是属于每个实例独立拥有的数据（尤其是 `list`、`dict`、`set`），必须放进 `__init__` 里通过 `self.items: list[str] = []` 单独创建；类变量只存放所有实例真正共享的不可变常量或配置（例如 `currency: str = "CNY"`）。
+
+:::
+
+## 私有约定：`_x` 与 `__x`
+
+Python 没有某些语言里那种编译期强制封锁的 `private` 关键字，而是依赖开发者之间的约定与轻量隔离机制：
+
+- **单下划线 `_name`**：行业通用约定，意思是“这是内部实现细节，外部调用者请勿直接依赖”。解释器不会阻止访问，但编辑器、检查器和阅读代码的人都会把 `_` 开头视为内部边界。
+- **双下划线 `__name`**（不以双下划线结尾）：触发 Python 的**名称改写（Name Mangling）**。类内的 `self.__secret` 在编译阶段会被自动改名为 `self._ClassName__secret`。
+
+```python
+class TokenBox:
+    def __init__(self, token: str) -> None:
+        self._hint = token[:4]      # 内部约定属性，可直接通过 _hint 读取
+        self.__raw = token          # 改写为 _TokenBox__raw
+
+box = TokenBox("sk-99887766")
+print(box._hint)            # sk-9
+print(box._TokenBox__raw)   # sk-99887766（依然能访问，并非真正加密）
+```
+
+:::tip 工程取舍：优先使用单下划线 _name
+
+双下划线 `__name` 的设计初衷并不是“防黑客偷看”，而是防止子类在不经意间定义了同名属性而把父类的内部状态覆盖掉。日常业务代码中，绝大多数场景只需使用单下划线 `_name`，保持代码直观即可。
+
+:::
+
+## 本节小结
+
+- `class` 把状态与操作绑定在一起；`self` 代表调用当前方法的那个具体实例。
+- 实例属性先于类属性被查到；可变数据（如 `list`、`dict`）必须在 `__init__` 中为每个实例单独初始化，不能挂在类变量上共享。
+- 内部私有成员默认用单下划线 `_name` 表达约定；双下划线 `__name` 仅用于避免子类命名冲突。
+
+<ConceptCheck
+  question="下面这段代码运行后，最后一行 print(u2.tags) 会输出什么？"
+  code={`class User:\n    tags: list[str] = []\n\n    def __init__(self, name: str) -> None:\n        self.name = name\n\nu1 = User("Alice")\nu2 = User("Bob")\nu1.tags = ["vip"]\nprint(u2.tags)`}
+  options={[
+    {
+      id: "a",
+      label: "输出 ['vip']，因为 tags 是共享的类变量",
+      explanation: "注意第 9 行写的是 u1.tags = [\"vip\"]（重新赋值），而不是 u1.tags.append(...)。重新赋值只在 u1 自身创建了实例属性，并没有改动类变量 User.tags。",
+    },
+    {
+      id: "b",
+      label: "输出 []，u2 依然读到的是类变量 User.tags",
+      explanation: "正确。u1.tags = [\"vip\"] 为 u1 绑定了独立的实例属性，遮蔽了类变量；u2 没有自己的 tags 属性，查找时仍然落回到空的类变量 User.tags。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "抛出 AttributeError，因为类变量不允许被实例修改",
+      explanation: "Python 允许给实例动态绑定同名属性来遮蔽类变量，不会报错。不过在真实工程中，依然不建议用可变列表作为类变量。",
+    },
+  ]}
+/>

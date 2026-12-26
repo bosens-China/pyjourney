@@ -1,0 +1,22 @@
+[
+  {
+    "type": "file",
+    "name": "numbers-and-booleans",
+    "label": "3.1 整数、浮点数与布尔值"
+  },
+  {
+    "type": "file",
+    "name": "strings-and-text",
+    "label": "3.2 字符串与文本处理"
+  },
+  {
+    "type": "file",
+    "name": "slicing",
+    "label": "3.3 切片的艺术"
+  },
+  {
+    "type": "file",
+    "name": "formatting-text",
+    "label": "3.4 格式化文本"
+  }
+]

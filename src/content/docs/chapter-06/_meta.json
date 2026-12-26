@@ -1,0 +1,27 @@
+[
+  {
+    "type": "file",
+    "name": "defining-functions",
+    "label": "6.1 定义函数与类型签名"
+  },
+  {
+    "type": "file",
+    "name": "parameter-boundaries",
+    "label": "6.2 参数的边界"
+  },
+  {
+    "type": "file",
+    "name": "defaults-and-sentinel",
+    "label": "6.3 默认值陷阱与哨兵对象 sentinel（Python 3.15）"
+  },
+  {
+    "type": "file",
+    "name": "scope-and-closures",
+    "label": "6.4 作用域、命名空间与闭包"
+  },
+  {
+    "type": "file",
+    "name": "first-class-functions",
+    "label": "6.5 函数作为一等对象"
+  }
+]

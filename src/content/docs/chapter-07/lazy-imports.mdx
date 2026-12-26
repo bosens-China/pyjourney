@@ -1,0 +1,96 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 7.3 显式惰性导入 lazy import（Python 3.15）
+
+随着项目越拆越细，很多命令行工具和脚本都会遇到一个尴尬问题：用户只是想敲一句 `--help` 看个参数说明，或者只运行其中某一条轻量子命令，程序却因为文件顶部排满了几十行 `import`，把数据分析、网络客户端、大体积配置解析器全部加载了一遍，白白卡顿一两秒。
+
+过去要推迟加载，只能把 `import` 塞进函数体内部——但这会破坏文件顶部的依赖全景，也让静态类型检查变得别扭。**Python 3.15 正式引入了 PEP 810 显式惰性导入 `lazy import`**，让你既能把所有导入整齐地留在文件顶部，又真正做到“用到了再加载”。
+
+## `lazy import` 的精确写法
+
+在模块顶层的 `import` 或 `from ... import` 前面加上软关键字 `lazy`，就是一条惰性导入语句：
+
+```python filename="cli.py"
+lazy import json
+lazy from pathlib import Path
+
+
+def load_title(path_str: str) -> str:
+    # 直到代码第一次真正碰到 Path 和 json 时，两个模块才会被加载
+    content = Path(path_str).read_text()
+    return json.loads(content)["title"]
+```
+
+这里的 `lazy` 是**软关键字**——它只在紧跟着 `import` 或 `from` 出现时代表惰性导入语法；如果你之前在某个地方把变量起名为 `lazy = True`，旧代码依然完全正常，不会产生任何语法冲突。
+
+## 底层发生了什么：先绑代理，首次使用时加载
+
+理解 `lazy import` 的关键，是分清“声明名字”和“执行加载”这两步：
+
+1. **执行到 `lazy import json` 时**：Python 并没有去找 `json.py` 文件，也没有执行 `json` 模块内部的任何初始化代码。它只是在当前模块的全局命名空间里，给 `json` 这个名字绑定了一个极轻量的**代理对象（proxy）**。
+2. **代码第一次真正访问该名字时**：例如调用 `json.loads(...)` 或构造 `Path(...)`，Python 才按正常导入规则查找并初始化真实模块，同时把命名空间里的 `json` 自动替换成加载后的真实模块对象。之后再调用 `json`，就和普通急切导入没有任何性能差异了。
+
+如果惰性导入指向的模块根本不存在（比如拼错了模块名），或者模块在加载初始化过程中本身就会抛出异常，**报错不会在顶层 `lazy import` 那一行立即发生，而是在代码第一次实际使用那个名字时才抛出**。
+
+好在 Python 3.15 为这种延迟报错做了贴心设计：生成的 Traceback **既会指出第一次触发加载的调用位置，也会保留原本写下 `lazy import` 语句的定义位置**，排错时两边线索一目了然。
+
+## 必须遵守的语法边界
+
+为了保证模块行为可预期、不把控制流搅乱，PEP 810 对 `lazy import` 设了三条明确限制：
+
+- **只能放在模块顶层**：不能写在函数体内部，也不能写在类定义体内部。
+- **不能放进 `try / except / finally` 块内**：因为异常会在后续真正使用时才延迟抛出，在定义处包一层 `try / except ImportError` 根本接不住它。如果某段代码专门依赖 `try / except ImportError` 做可选依赖探测，请使用普通的急切 `import`。
+- **不能和通配符 `*` 连用**：`lazy from mod import *` 是语法错误——既然不加载模块，Python 也就无从知晓模块里到底有哪些名字要倒进当前作用域。
+
+```python
+# 合法：模块顶层、明确名称
+lazy import tomllib
+lazy from collections import Counter
+
+# 非法示例（会报 SyntaxError）：
+# try:
+#     lazy import optional_pkg   # 不能写在 try 块内
+# except ImportError:
+#     ...
+#
+# lazy from math import *        # 不能使用 * 通配符
+```
+
+## 全局开关与工程取舍
+
+除了在单条语句前写 `lazy`，Python 3.15 还提供了运行时与环境层的统一控制手段，方便测试或 CLI 统一调优：
+
+- **命令行与环境变量**：启动时传 `-X lazy_imports=all` 或设置环境变量 `PYTHON_LAZY_IMPORTS=all`，可以把所有模块级普通导入也整体切为惰性模式（传 `normal` 则恢复默认，只让显式写了 `lazy` 的语句惰性化）。
+- **`sys` 运行时控制**：标准库提供了 `sys.set_lazy_imports()`、`sys.get_lazy_imports()` 以及细粒度过滤钩子 `sys.set_lazy_imports_filter()`，用来在程序里查看或精细控制惰性导入策略。
+
+不过，并不是把所有 `import` 全加上 `lazy` 就一定更好。**凡是依赖“导入时立刻执行副作用”的模块，应该继续保持普通急切导入**——例如导入时自动向全局注册表登记插件、修改日志配置或安装编码器的模块；以及一旦缺失就应该在启动第一毫秒立刻失败提示的关键依赖。
+
+> 一条简单的选型原则：普通脚本与轻量模块直接写常规 `import`；面对重型库、命令行工具的非核心子命令、或仅在特定分支才用到的辅助模块，加上 `lazy` 就能把启动开销精确推迟到真正需要的那一刻。
+
+## 本节小结
+
+- Python 3.15（PEP 810）通过软关键字 `lazy import` / `lazy from ... import` 实现模块级显式惰性导入。
+- 惰性导入在语句处只绑定轻量代理对象，直到首次访问该名称时才加载模块；若加载出错，Traceback 同时显示使用点与定义点。
+- `lazy` 仅限模块顶层使用，禁止写在函数/类内部、`try` 块中，也不支持 `import *`；依赖导入副作用的模块仍应保持急切导入。
+
+<ConceptCheck
+  question="在某脚本顶层写了 lazy import nonexistent_mod（假设该模块不存在），而主流程没有调用到 nonexistent_mod。直接运行这个脚本会发生什么？"
+  options={[
+    {
+      id: "a",
+      label: "脚本在第一行立刻抛出 ModuleNotFoundError",
+      explanation: "普通 import 会在导入语句处立刻查找模块；而 lazy import 只先绑定代理，尚未触发真实加载。",
+    },
+    {
+      id: "b",
+      label: "脚本正常跑完不报错；只有当某条路径真正访问 nonexistent_mod 时才会抛出 ModuleNotFoundError",
+      explanation: "正确。lazy import 把模块查找和初始化推迟到首次实际使用该名称的那一刻，未走到的分支不会触发加载报错。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "lazy 关键字只能放在 try ... except ImportError 块里才合法",
+      explanation: "恰恰相反，PEP 810 明确禁止在 try / except / finally 块内使用 lazy import。",
+    },
+  ]}
+/>

@@ -1,0 +1,17 @@
+[
+  {
+    "type": "file",
+    "name": "splitting-modules",
+    "label": "7.1 拆分代码"
+  },
+  {
+    "type": "file",
+    "name": "organizing-packages",
+    "label": "7.2 组织成包"
+  },
+  {
+    "type": "file",
+    "name": "lazy-imports",
+    "label": "7.3 显式惰性导入 lazy import（Python 3.15）"
+  }
+]

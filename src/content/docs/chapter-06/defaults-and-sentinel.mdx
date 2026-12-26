@@ -1,0 +1,175 @@
+import { PythonCode } from "@/components/ui";
+import { ConceptCheck, StepDeck } from "@/components/interactive";
+
+# 6.3 默认值陷阱与哨兵对象 sentinel（Python 3.15）
+
+给函数参数设置默认值，可以让常见调用变得非常省事。但 Python 里有一个流传多年的经典陷阱：把 `[]` 或 `{}` 直接写进默认参数里，结果几次毫无关系的调用之间竟然互相串了数据。
+
+要彻底避开这个问题，只需要记住一条核心机制：**默认参数的值只在执行 `def` 定义函数时计算一次，而不是每次调用函数时重新创建。**
+
+## 可变默认参数为什么会“串味”
+
+:::warning 切勿把可变对象直接写成默认参数
+
+`def add_tag(tag: str, tags: list[str] = []):` 里的空列表只在执行 `def` 定义函数时创建一次，后续每次省略 `tags` 的调用都会共用同一个列表对象，导致数据跨调用“串味”。遇到 `list`、`dict`、`set` 等可变容器时，一律用 `| None = None` 占位，并在函数体内新建实例。
+
+:::
+
+```python
+# 推荐写法：用 None 作为默认占位，在函数体内新建列表
+def add_tag(tag: str, tags: list[str] | None = None) -> list[str]:
+    if tags is None:
+        tags = []
+    tags.append(tag)
+    return tags
+
+
+first = add_tag("python")
+second = add_tag("async")
+print(first)   # ['python']
+print(second)  # ['async']
+```
+
+把默认值写成 `None`，类型标注写成 `list[str] | None = None`，再在函数开头判断 `if tags is None: tags = []`。这样每次省略 `tags` 时，函数体都会当场生成一个崭新的列表，彼此彻底隔离。
+
+## 当 `None` 本身也是合法业务值：用内置 `sentinel`（Python 3.15）
+
+上面的写法解决了 `list`、`dict`、`set` 等可变容器的默认值陷阱。但紧接着会出现第二种场景：**如果 `None` 本身就代表一种明确的业务意图，该怎么办？**
+
+设想一个更新用户资料的函数。调用方传 `bio="热爱摄影"` 表示修改简介，传 `bio=None` 表示“把简介清空”。此时如果函数不传 `bio` 参数，语义是“保持原简介不变”。既然 `None` 已经被用来表示“清空”，我们就不能再拿 `bio=None` 当作“没传参数”的信号了。
+
+**Python 3.15 把 `sentinel`（PEP 661）正式收入了内置命名空间**，无需从任何第三方库或模块导入，直接就能创建一个独一无二的哨兵对象：
+
+```python
+MISSING = sentinel("MISSING")
+
+
+def update_user(name: str, bio: str | None | MISSING = MISSING) -> str:
+    if bio is MISSING:
+        return f"{name}：保持原有简介不变"
+    if bio is None:
+        return f"{name}：已清空个人简介"
+    return f"{name}：简介更新为「{bio}」"
+
+
+print(update_user("林深"))
+print(update_user("林深", bio=None))
+print(update_user("林深", bio="写 Python 的人"))
+```
+
+仔细看这段代码里 `sentinel` 带来的四个贴心设计：
+
+1. **开箱即用与清晰打印**：`sentinel("MISSING")` 返回一个专属哨兵对象，调试打印时直接显示为 `<MISSING>`，不再像以前手写 `object()` 那样只看到一串 `<object object at 0x...>` 内存地址。你还可以用关键字参数自定义显示形式，例如 `UNSET = sentinel("UNSET", repr="<UNSET>")`。
+2. **原生融入类型标注**：可以直接写成 `bio: str | None | MISSING = MISSING`，像 `ty` 这样的类型检查器能精准识别“未传参”“显式传 `None`”与“传入字符串”三种分支。
+3. **身份唯一且用 `is` 判断**：哨兵对象只与自身相等，判断时约定始终使用 `is`（如 `if bio is MISSING:`）；它的真值固定为 `True`。
+4. **序列化与不可继承**：当哨兵赋值给了模块顶层的同名全局变量时，它原生支持 `pickle` 序列化与跨进程传递；同时它不支持被子类继承，保证语义纯粹。
+
+## 四步演进：从默认列表故障到哨兵边界
+
+下面的四张幻灯片演示了从“可变默认参数串数据”，到 `None` 占位修复，再到用 `sentinel` 区分“未传参”与“显式传 `None`”的完整演进过程。
+
+<StepDeck
+  title="默认参数的正确打开方式"
+  subtitle="对照错误共享状态与两种现代安全写法"
+  slides={[
+    {
+      id: "trap",
+      badge: "反例",
+      title: "1. 把 [] 直接写进默认值",
+      description: "def 定义时只创建一次列表对象。第二次省略 tags 调用时，依然在往同一个列表里追加元素。",
+      content: (
+        <PythonCode
+          code={`def add_tag(tag: str, tags: list[str] = []) -> list[str]:
+    tags.append(tag)
+    return tags
+print(add_tag("python"))  # ['python']
+print(add_tag("async"))   # ['python', 'async']  <-- 意外串味`}
+        />
+      ),
+    },
+    {
+      id: "none-fix",
+      badge: "推荐写法",
+      title: "2. 用 None 占位，在函数体内新建容器",
+      description: "None 是不可变单例。每次省略 tags 时都进入 if 分支生成全新的 []，彻底隔离多次调用。",
+      content: (
+        <PythonCode
+          code={`def add_tag(tag: str, tags: list[str] | None = None) -> list[str]:
+    if tags is None:
+        tags = []
+    tags.append(tag)
+    return tags
+print(add_tag("python"))  # ['python']
+print(add_tag("async"))   # ['async']`}
+        />
+      ),
+    },
+    {
+      id: "none-conflict",
+      badge: "新痛点",
+      title: "3. 当 None 本身也是合法输入时",
+      description: "在更新配置或用户资料时，传 None 代表“清空该字段”，不传参数代表“不改它”，None 不够用了。",
+      content: (
+        <PythonCode
+          code={`# 如果默认写 bio: str | None = None：
+# 调用 update_user("林深")         -> bio 是 None
+# 调用 update_user("林深", None)   -> bio 还是 None
+# 函数内部无法分辨“不想改”还是“想清空”`}
+        />
+      ),
+    },
+    {
+      id: "sentinel-fix",
+      badge: "Python 3.15",
+      title: "4. 用内置 sentinel 区分“未传参”与 None",
+      description: "PEP 661 将 sentinel 引入 builtins。用 MISSING 表达未传参，用 is 精准判别，类型注解直接写进联合类型。",
+      content: (
+        <PythonCode
+          code={`MISSING = sentinel("MISSING")
+def update_user(name: str, bio: str | None | MISSING = MISSING) -> str:
+    if bio is MISSING:
+        return f"{name}：保持原有简介"
+    if bio is None:
+        return f"{name}：已清空简介"
+    return f"{name}：更新为 {bio}"`}
+        />
+      ),
+    },
+  ]}
+/>
+
+:::tip 选型边界：None 还是 sentinel
+
+- **90% 的常规场景用 `None`**：只要 `None` 在这个函数里没有特殊业务含义，规避可变默认值一律写 `items: list[str] | None = None`。
+- **只有 `None` 也是有效值时用 `sentinel`**：例如增量更新（区分“未修改”与“清空”）、缓存查询（区分“缓存未命中”与“缓存的值本身就是 `None`”）。
+
+:::
+
+## 本节小结
+
+- 默认参数在 `def` 定义时求值一次，切勿直接用 `[]`、`{}`、`set()` 等可变对象作默认值。
+- 常规场景用 `| None = None` 配合函数体内新建对象即可安全隔离。
+- Python 3.15 内置 `sentinel("MISSING")` 用于区分“未传参”与“显式传 `None`”，用 `is` 判断且可直接写入联合类型标注。
+
+<ConceptCheck
+  question="关于下面这段 Python 3.15 代码，哪一项描述是准确的？"
+  code={`MISSING = sentinel("MISSING")\n\ndef set_timeout(seconds: int | None | MISSING = MISSING) -> str:\n    if seconds is MISSING:\n        return "keep"\n    if seconds is None:\n        return "unlimited"\n    return f"{seconds}s"`}
+  options={[
+    {
+      id: "a",
+      label: "调用 set_timeout() 与 set_timeout(None) 的返回值都是 \"keep\"",
+      explanation: "不传参时 seconds 绑定为 MISSING，返回 \"keep\"；传 None 时 seconds is MISSING 为假，会走到第二个分支返回 \"unlimited\"。",
+    },
+    {
+      id: "b",
+      label: "调用 set_timeout() 返回 \"keep\"，调用 set_timeout(None) 返回 \"unlimited\"",
+      explanation: "正确。sentinel 让函数能够明确区分“调用方没有传参数”和“调用方特意传入了 None”。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "sentinel 必须先写 from sentinels import sentinel 才能使用",
+      explanation: "在 Python 3.15 中，sentinel（PEP 661）已经是内置名称，直接调用即可，无需导入第三方包。",
+    },
+  ]}
+/>

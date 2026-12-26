@@ -1,0 +1,107 @@
+# 14.3 正则直觉与日志系统
+
+日常清洗文本与排查故障时，有两个看似不相关的模块经常结伴出现：用 **`re`** 从非结构化文本里提取字段，再用 **`logging`** 把程序运行轨迹清晰地记录下来。前者让你不必为简单格式写几十行切片判断，后者让你在程序部署后不再靠满屏 `print()` 盲猜状态。
+
+## 正则直觉：`re` 模块的高频招式
+
+判断普通字符串前缀、后缀或固定分隔符时，优先用字符串自带的 `.startswith()`、`.split()` 和切片，既快又直观。只有当匹配条件带有**模式规律**（比如提取所有形如 `ORD-2026-0042` 的订单号，或按多种空白分隔符切分文本）时，再请出 `re` 模块。
+
+编写正则表达式有一个铁律：**永远使用原始字符串 `r"..."`**。否则 Python 会先按普通字符串规则处理 `\d`、`\s` 或 `\b` 里的反斜杠，让模式在传入正则引擎前就悄悄变形。
+
+```python
+import re
+
+line = "2026-09-01 14:22:10 [WARN] user=alice order=ORD-2026-0042 latency=184ms"
+
+# 1. re.search：在整段文本中查找第一处匹配
+match = re.search(r"order=(?P<order_id>ORD-\d{4}-\d{4})", line)
+if match:
+    print(match.group("order_id"))  # ORD-2026-0042
+
+# 2. re.fullmatch：校验整个字符串是否严格符合格式（避免开头结尾漏判）
+is_valid = re.fullmatch(r"ORD-\d{4}-\d{4}", "ORD-2026-0042") is not None
+print(is_valid)  # True
+```
+
+工程实践中推荐顺手记住四个常用习惯：
+
+- **校验整串用 `re.fullmatch`**，不要用 `re.match`（`re.match` 只检查开头，`"ORD-2026-0042!!!"` 也会被误判通过）。
+- **用命名捕获组 `(?P<name>...)`** 替代 `match.group(1)`，日后增删括号时索引不会错位。
+- **批量提取用 `re.finditer`** 惰性遍历匹配对象，或用 **`re.sub`** 做模式替换。
+- **在循环中高频复用同一个正则时，先用 `re.compile()` 预编译**：把解析规则的开销从循环里移出去，同时让模式常量集中命名。
+
+```python
+import re
+
+LOG_KV_PATTERN = re.compile(r"(?P<key>[a-z_]+)=(?P<value>[^\s]+)")
+sample = "user=alice status=ok retry=2"
+
+pairs = {m.group("key"): m.group("value") for m in LOG_KV_PATTERN.finditer(sample)}
+print(pairs)  # {'user': 'alice', 'status': 'ok', 'retry': '2'}
+
+masked = re.sub(r"user=\S+", "user=***", sample)
+print(masked)  # user=*** status=ok retry=2
+```
+
+> **克制边界**：正则表达式适合局部模式提取，不适合用来解析嵌套的 HTML、JSON 或编程语言源码——结构化文本交给专用解析器（如 `json`、`html.parser` 或第三方库），正则只负责它最擅长的线性规则。
+
+## 用 `logging` 替代 `print()` 排错
+
+写 20 行临时脚本时，`print()` 直观够用；一旦代码变成需要长期运行或交付他人维护的模块，到处散落 `print()` 会很快失控——你没法一键关闭调试输出，分不清消息重要程度，也不知道消息来自哪个模块、发生在几点几分。
+
+标准库 `logging` 通过**日志级别**和**分层记录器**一次性解决这些问题：
+
+| 级别 | 数值 | 适用场景 |
+| --- | --- | --- |
+| `DEBUG` | 10 | 细粒度调试细节，上线后通常关闭 |
+| `INFO` | 20 | 关键业务节点（服务启动、任务完成） |
+| `WARNING` | 30 | 出现异常苗头或使用兜底默认值，程序仍可继续 |
+| `ERROR` | 40 | 当前操作失败，但进程本身未崩溃 |
+| `CRITICAL` | 50 | 严重故障，程序可能无法继续运行 |
+
+`logging` 默认只输出 `WARNING` 及以上级别。在程序**入口处**调用一次 `logging.basicConfig()`，即可统一设定全局输出格式和过滤阈值；而在各个**业务模块**内部，则统一通过 `logging.getLogger(__name__)` 获取专属记录器。
+
+```python
+import logging
+
+# 只在程序最外层入口配置一次格式与级别
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+
+logger = logging.getLogger(__name__)
+
+def process_order(order_id: str, amount: float) -> None:
+    logger.debug("准备校验订单 %s", order_id)
+    if amount <= 0:
+        logger.warning("订单 %s 金额异常: %.2f", order_id, amount)
+        return
+    logger.info("订单 %s 处理完成，金额 %.2f", order_id, amount)
+```
+
+上面代码里有两个值得留意的工程细节：
+
+1. **用 `%s` 占位符传参，不要提前用 `f-string` 拼好日志字符串**：`logger.debug("准备校验订单 %s", order_id)` 只有在当前日志级别允许输出 `DEBUG` 时，才会真正执行字符串格式化。如果日志被过滤掉，格式化开销为零。
+2. **在 `except` 块里记录异常时，直接调用 `logger.exception(...)`**：它等价于记录 `ERROR` 级别日志并自动附上完整的 Traceback，不用自己手动拼接 `str(exc)`。
+
+```python
+import logging
+
+logger = logging.getLogger(__name__)
+
+def load_config(raw: str) -> int:
+    try:
+        return int(raw)
+    except ValueError:
+        logger.exception("配置项无法解析为整数: %r", raw)
+        raise
+```
+
+一个经验原则可以帮你分清两者的边界：**向终端用户展示结果用 `print()`，记录程序内部发生了什么给开发者或运维看用 `logging`。**
+
+## 本节小结
+
+- 简单文本判断优先用字符串方法；用 `re` 时坚持写原始字符串 `r"..."`，整串校验用 `re.fullmatch`，高频复用先 `re.compile()`。
+- 模块内通过 `logging.getLogger(__name__)` 获取记录器，程序入口通过 `basicConfig()` 统一配置格式与级别。
+- 打日志时用 `%s` 传参保留惰性格式化优势，捕获异常后用 `logger.exception()` 保留完整堆栈。

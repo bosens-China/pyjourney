@@ -1,0 +1,93 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 7.1 拆分代码
+
+当一个脚本只有几十行时，全部写在一个 `.py` 文件里很舒服。可一旦代码涨到几百行，计算价格、校验格式、读写文件全混在一起，找个函数都得上下翻好几屏。
+
+在 Python 里，拆分代码不需要复杂的配置文件——**任何一个 `.py` 文件，天然就是一个模块（Module）**。
+
+## 模块导入的三种常见写法
+
+假设你在项目目录下新建了一个 `pricing.py`，里面定义了 `calc_discount` 函数和 `TAX_RATE` 常量。在旁边的 `main.py` 里，可以通过以下三种清晰的方式引入它们：
+
+```python filename="main.py"
+# 1. 导入整个模块（推荐：调用处能一眼看出名字来自哪里）
+import pricing
+
+# 2. 导入特定名字（高频使用时更简洁）
+from pricing import calc_discount, TAX_RATE
+
+# 3. 起一个简短别名（常见于名字较长的模块）
+import pricing as pr
+```
+
+日常工程里有一条需要避开的红线：**不要写 `from pricing import *`**。通配符导入会把模块里所有不以下划线开头的名字一股脑倒进当前文件，读者既看不出某个函数究竟是从哪来的，也容易悄悄覆盖掉你当前文件里同名的变量或函数。
+
+## `import` 背后发生了什么：只执行一次与 `sys.modules` 缓存
+
+很多初学者以为，在三个文件里都写了 `import pricing`，`pricing.py` 就会被从头到尾跑三遍。事实并非如此。
+
+在单次程序运行期间，Python 第一次导入某个模块时，会完成三件事：找到对应文件、执行模块顶层代码、**把生成好的模块对象放进 `sys.modules` 缓存字典**。
+
+此后不管其他文件再 `import pricing` 多少次，Python 都直接从 `sys.modules` 里取出已经加载好的那份模块对象，不会重新执行模块里的顶层代码。
+
+```python filename="config.py"
+print("正在加载 config 模块")
+TIMEOUT = 10
+```
+
+```python filename="main.py"
+import config  # 首次导入：打印 "正在加载 config 模块"
+import config  # 命中 sys.modules 缓存：不再打印
+print(config.TIMEOUT)
+```
+
+这个机制带来了两个直接收益：一是性能极高，同一个模块不会反复初始化；二是整个程序共享同一份模块对象，模块顶层的配置或连接池可以天然复用。
+
+## 模块搜索路径与 `__pycache__` 的来历
+
+当你写下 `import pricing` 时，Python 按什么顺序去找 `pricing.py`？答案是依次查找 `sys.path` 列表里的目录：
+
+1. **当前运行脚本所在目录**（或当前工作目录）。
+2. **标准库目录**（如 `math`、`json`、`pathlib` 所在位置）。
+3. **当前环境的第三方包目录**（如通过 `uv add` 安装进 `.venv` 的依赖）。
+
+正因为当前目录排在前面，起文件名时**千万不要和标准库重名**——如果你在自己项目里建了一个 `json.py` 或 `random.py`，再写 `import json` 时就会把自己的文件导进来，接着报出各种莫名其妙的 `AttributeError`。
+
+顺带一提，导入过一次模块后，你常会看到文件夹里多出一个 `__pycache__` 目录，里面躺着 `pricing.cpython-315.pyc` 文件。这是 Python 帮你缓存的**字节码编译产物**。下次再导入同一个没改动过的模块时，解释器可以直接跳过“把源码解析成字节码”这一步，从而加快启动加载速度（注意：它只加快加载，不改变代码本身的运行速度，也不用手动清理，更不要提交进 Git 仓库）。
+
+## 警惕循环导入
+
+拆分模块时最容易踩的坑是**循环导入（Circular Import）**：`a.py` 顶层写了 `from b import helper`，而 `b.py` 顶层又写了 `from a import Config`。
+
+当 Python 开始执行 `a.py` 并冲进 `b.py` 时，`a.py` 后面的 `Config` 根本还没执行到，于是 `b.py` 当场抛出 `ImportError: cannot import name 'Config' from partially initialized module 'a'`。
+
+化解循环导入的根本方法不是各种绕弯子技巧，而是理顺依赖方向：**把两个模块都要用到的基础类型、常量或工具函数，抽到第三个更底层的模块 `common.py` 里**，让 `a.py` 和 `b.py` 单向去依赖它。
+
+## 本节小结
+
+- 每个 `.py` 文件都是一个模块；优先用 `import mod` 或显式 `from mod import name`，禁止使用 `import *`。
+- 同一模块在一次运行中只初始化一次，后续导入直接复用 `sys.modules` 缓存。
+- 避免自定义文件名与标准库重名（如 `json.py`）；遇到循环导入时，把公共部分下沉到独立基础模块。
+
+<ConceptCheck
+  question="同一个项目中，helper.py 和 report.py 都在文件开头写了 import settings。当 main.py 先后导入 helper 和 report 时，settings.py 顶层的初始化代码会执行几次？"
+  options={[
+    {
+      id: "a",
+      label: "执行 1 次，第二次导入直接复用 sys.modules 里的缓存模块",
+      explanation: "正确。Python 在首次导入 settings 时执行其顶层代码并写入 sys.modules，后续任意位置的 import settings 都直接拿到同一份缓存对象。",
+      correct: true,
+    },
+    {
+      id: "b",
+      label: "执行 2 次，因为 helper.py 和 report.py 各自导入了一次",
+      explanation: "Python 不会为每个导入方重复加载模块，这正是模块缓存的意义所在。",
+    },
+    {
+      id: "c",
+      label: "会直接触发循环导入错误",
+      explanation: "多个模块共同依赖同一个底层模块 settings 是单向依赖，不会形成环，完全正常。",
+    },
+  ]}
+/>

@@ -1,0 +1,96 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 8.4 EAFP 风格与异常组
+
+学完异常的捕获与抛出，我们顺着往前走一步，看看 Python 社区在设计健壮代码时推崇的一种习惯，以及面对批量并发任务时如何一次性接住多个异常。
+
+## EAFP 与 LBYL：两种防御风格
+
+在“动手之前要不要先检查一遍”这件事上，编程世界通常有两种截然不同的思路：
+
+- **LBYL（Look Before You Leap，三思而后行）**：先用一堆 `if` 检查键在不在、文件存不存在、权限够不够，确认一切安全再动手。
+- **EAFP（Easier to Ask for Forgiveness than Permission，先做再说，出错再兜底）**：假定绝大多数时候条件是满足的，直接把操作放进 `try` 里，万一撞墙了再由 `except` 接管。
+
+Python 社区通常更偏爱 **EAFP**，原因非常实在：
+
+```python
+# EAFP：只查一次字典，直奔主线
+def get_port(config: dict[str, str]) -> int:
+    try:
+        return int(config["port"])
+    except (KeyError, ValueError):
+        return 8000
+```
+
+这段代码有两个直接优势：
+
+1. **避免重复查询与“检查完就失效”**：例如操作文件时，即便你前一行用 `path.exists()` 查到文件存在，下一毫秒它也可能被其他程序删掉。直接打开并在 `except FileNotFoundError:` 里处理，反而更少竞态漏洞。
+2. **主线逻辑一眼看穿**：正常路径只需要读懂 `try` 里的那一行，所有边界兜底都整齐地收拢在下面的 `except` 里，不用嵌套三四层 `if`。
+
+当然，这并不意味着把所有 `if` 都换成 `try`。如果是非常廉价的本地条件判断（比如 `if index < len(items):` 或字典用现成的 `config.get("port", "8000")`），直接写 `if` 或 `.get()` 依然更自然。
+
+## 处理多个不相关的异常：`ExceptionGroup` 与 `except*`
+
+传统的 `try ... except` 每次只能处理**一个**异常——一旦某一行抛了错，同级后面的代码就停了。
+
+但在并发执行多个任务、或者批量校验一组独立输入时，往往会出现这种情况：**同时有三个任务各自失败了**，你不想只报告第一个错误而把另外两个吞掉，而是希望把它们打包一起抛出、再按类型分别处理。
+
+Python 内置了 **`ExceptionGroup`**（异常组）和对应的 **`except*`** 语法来专门解决这类问题：
+
+```python
+def run_checks() -> None:
+    errors: list[Exception] = [
+        ValueError("端口号超出范围"),
+        TimeoutError("连接数据库超时"),
+        ValueError("缺少必填字段 email"),
+    ]
+    raise ExceptionGroup("启动自检未通过", errors)
+
+
+try:
+    run_checks()
+except* ValueError as eg:
+    print(f"参数校验问题（{len(eg.exceptions)} 项）：{eg.exceptions}")
+except* TimeoutError as eg:
+    print(f"网络超时问题（{len(eg.exceptions)} 项）：{eg.exceptions}")
+```
+
+`except*` 的行为和普通 `except` 有一个核心区别：
+
+- **普通 `except` 只能命中一个分支**，命中后整个 `try` 的异常处理就结束了。
+- **`except*` 会依次扫描异常组里的所有子异常**：第一个 `except* ValueError` 会把组里的两个 `ValueError` 挑出来打包成一个新的小 `ExceptionGroup` 交给它处理；**紧接着，剩下的 `TimeoutError` 还会继续往下流进第二个 `except* TimeoutError` 分支**。
+- 如果扫描完所有 `except*` 分支之后，组里依然残留着未被任何分支认领的子异常，Python 会把残留的异常组继续往外抛出，绝不漏掉任何未处理的错误。
+
+> 哪怕目前日常脚本还用不到主动创建 `ExceptionGroup`，第 15 章学到并发任务编排 `asyncio.TaskGroup` 时，你就会发现底层抛出的正是 `ExceptionGroup`。先认得 `except*`，到时候就能无缝看懂。
+
+## 第 8 章小结
+
+至此，我们完成了“错误、异常与防御性思维”这一章的核心脉络：
+
+- 理解异常沿调用栈冒泡的机制，只捕获 `Exception` 及其子类，不用裸 `except:` 吞掉系统退出信号；
+- 用好 `try / except / else / finally` 的精确分工，确保错误不漏报、资源必清理；
+- 学会 `raise`、自定义异常、`raise ... from` 因果链和 `.add_note()` 附加现场线索；
+- 在恰当场景运用 EAFP 风格，并了解如何用 `ExceptionGroup` 与 `except*` 分类拆解多个并发异常。
+
+<ConceptCheck
+  question="在下面这段包含 ExceptionGroup 和 except* 的代码中，最终会发生什么？"
+  code={`try:\n    raise ExceptionGroup(\n        "batch failed",\n        [ValueError("v1"), KeyError("k1"), ValueError("v2")],\n    )\nexcept* ValueError as eg:\n    print("handled values:", len(eg.exceptions))`}
+  options={[
+    {
+      id: "a",
+      label: "打印 handled values: 2，然后程序正常结束不报错",
+      explanation: "except* ValueError 只提取并消化了两个 ValueError，组里剩下的 KeyError 没有被处理，会继续向外抛出。",
+    },
+    {
+      id: "b",
+      label: "打印 handled values: 2，随后继续向外抛出只包含 KeyError('k1') 的 ExceptionGroup",
+      explanation: "正确。except* 会精准剥离已匹配的子异常，未匹配到的子异常仍保留在异常组中继续向上传播。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "报错：一个 try 块里只有一个 except* 分支时无法捕获多个异常",
+      explanation: "一个 except* ValueError 会把组里所有匹配的 ValueError 实例一次性收集进 eg.exceptions 中。",
+    },
+  ]}
+/>

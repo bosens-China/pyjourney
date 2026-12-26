@@ -1,0 +1,32 @@
+[
+  {
+    "type": "file",
+    "name": "lists",
+    "label": "5.1 列表 list"
+  },
+  {
+    "type": "file",
+    "name": "tuples-and-unpacking",
+    "label": "5.2 元组 tuple 与解包魔法"
+  },
+  {
+    "type": "file",
+    "name": "dicts-and-frozendict",
+    "label": "5.3 字典 dict 与不可变字典 frozendict（Python 3.15）"
+  },
+  {
+    "type": "file",
+    "name": "sets",
+    "label": "5.4 集合 set"
+  },
+  {
+    "type": "file",
+    "name": "comprehensions",
+    "label": "5.5 推导式与生成器表达式"
+  },
+  {
+    "type": "file",
+    "name": "iteration-idioms",
+    "label": "5.6 常见遍历技巧"
+  }
+]

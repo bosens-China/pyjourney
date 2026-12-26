@@ -1,0 +1,132 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 10.4 组合优于继承
+
+面向对象的教程经常以“动物 → 猫 / 狗”介绍继承，好像只要写出几层继承树就掌握了抽象。但在真实工程中，**过深的继承链往往是代码变得脆弱、难以改动的头号原因**。
+
+这一节我们先把继承、`super()` 与方法解析顺序（MRO）看透，再讲清楚为什么大多数时候**组合（Composition）比继承更可靠**。
+
+## 继承与 `super()` 的正确打开方式
+
+当子类真正是父类的“一种特化”（`is-a` 关系），且确实需要复用并扩展父类的流程时，可以使用继承。覆盖父类方法时，不要写死父类名字，而是通过 `super()` 委托给上一级：
+
+```python
+class BaseService:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def start(self) -> str:
+        return f"[{self.name}] 基础服务已就绪"
+
+class CachedService(BaseService):
+    def __init__(self, name: str, ttl: int) -> None:
+        super().__init__(name)  # 委托父类完成共有状态初始化
+        self.ttl = ttl
+
+    def start(self) -> str:
+        base_msg = super().start()
+        return f"{base_msg}（缓存 TTL={self.ttl}s）"
+
+svc = CachedService("user-api", ttl=60)
+print(svc.start())  # [user-api] 基础服务已就绪（缓存 TTL=60s）
+```
+
+`super()` 并不简单等同于“调用亲生父类”，它的真实含义是：**按照当前类的 MRO（Method Resolution Order，方法解析顺序）列表，找到排在自己后面的下一个类。**
+
+## 理解 MRO（方法解析顺序）
+
+Python 支持多继承，为了避免菱形继承（两个父类同时继承同一个祖先）时祖先类被重复调用两次，Python 采用 **C3 线性化算法** 为每个类计算一条确定、无重复的查找链，你可以通过 `类名.__mro__` 直接查看：
+
+```python
+class Base:
+    def ping(self) -> list[str]:
+        return ["Base"]
+
+class Left(Base):
+    def ping(self) -> list[str]:
+        return ["Left", *super().ping()]
+
+class Right(Base):
+    def ping(self) -> list[str]:
+        return ["Right", *super().ping()]
+
+class Child(Left, Right):
+    def ping(self) -> list[str]:
+        return ["Child", *super().ping()]
+
+print(Child().ping())  # ['Child', 'Left', 'Right', 'Base']
+```
+
+注意看这里微妙的地方：在 `Left.ping()` 里调用 `super().ping()` 时，并没有跳到 `Base`，而是顺着 `Child.__mro__`（`Child → Left → Right → Base → object`）走进了 `Right`，最终 `Base` 只被执行了一次。
+
+> **工程警觉**：虽然协作式 `super()` 能理顺多继承顺序，但人类阅读跨越三层以上的多继承代码已经非常吃力。需要多继承时，尽量把额外基类限制在职责单一、无状态或极轻量的混入类（Mixin）上。
+
+## 为什么“组合优于继承”
+
+继承带来的是**编译/定义期的强绑定**：子类继承了父类的公开方法，也常常被迫了解父类的内部调用顺序与受保护属性；一旦父类修改了内部实现，所有子类都可能连锁受损。
+
+相比之下，**组合（`has-a` 关系）的思路更朴素：把变化的部分拆成独立的协作者对象，直接作为字段传进来使用。**
+
+看一个通知发送的例子。假设订单服务需要发通知，如果采用继承，你可能会写出 `EmailOrderService`、`SmsOrderService`，以后要同时支持“邮件 + 短信”或想在测试时换成内存假通知器，类数量就会爆炸。改用组合后，结构立刻变得干净：
+
+```python
+from dataclasses import dataclass
+
+class EmailSender:
+    def send(self, target: str, text: str) -> None:
+        print(f"发送邮件给 {target}: {text}")
+
+class ConsoleSender:
+    def send(self, target: str, text: str) -> None:
+        print(f"[测试] {target} <- {text}")
+
+@dataclass(slots=True)
+class OrderService:
+    sender: EmailSender | ConsoleSender  # 持有一个协作者，而不是继承它
+
+    def finish_order(self, user_email: str, order_id: str) -> None:
+        self.sender.send(user_email, f"订单 {order_id} 已完成")
+
+svc = OrderService(sender=ConsoleSender())
+svc.finish_order("alice@example.com", "ORD-101")
+```
+
+组合带来的直接收益很实在：
+
+- **可自由替换**：上线传 `EmailSender`，单元测试传 `ConsoleSender`，不用改 `OrderService` 一行代码（下一章引入 `Protocol` 后，连联合类型都不必手写枚举）。
+- **边界清晰**：`OrderService` 只能通过公开的 `.send()` 与通知器交互，不会被内部私有细节耦合。
+- **容易按需拼装**：可以随时把多种能力组合成一个新对象，而不受单一继承树的束缚。
+
+## 何时用继承，何时用组合
+
+- **优先用组合**：两个概念是“拥有 / 协作”关系（如订单服务拥有支付通道、日志器、缓存），或者你只是想复用另一个类里的几个方法。
+- **谨慎用继承**：确实存在清晰的“特化”层级（如自定义异常继承自 `Exception`、少量高度一致的数据基类或适配器），且继承深度尽量控制在两三层以内。
+
+## 本节小结
+
+- `super()` 按照类的 `__mro__` 顺序调用下一级方法，确保多继承链路中的共同基类只执行一次。
+- 继承会建立紧耦合关系，修改父类容易波及子类；组合通过持有协作者对象，让模块更易替换与测试。
+- 日常设计对象关系时，先考虑“它拥有什么（组合）”，确实需要层级特化时再用继承。
+
+<ConceptCheck
+  question="在下面这段菱形继承代码中，最终 print(D().trace()) 的输出列表是什么？"
+  code={`class A:\n    def trace(self) -> list[str]:\n        return ["A"]\n\nclass B(A):\n    def trace(self) -> list[str]:\n        return ["B", *super().trace()]\n\nclass C(A):\n    def trace(self) -> list[str]:\n        return ["C", *super().trace()]\n\nclass D(B, C):\n    pass`}
+  options={[
+    {
+      id: "a",
+      label: "['B', 'A']",
+      explanation: "D 同时继承了 B 和 C，D 的 MRO 顺序是 D → B → C → A。在 B 中调用 super() 会沿着 D 的 MRO 走向 C，而不是直接跳到 A。",
+    },
+    {
+      id: "b",
+      label: "['B', 'C', 'A']",
+      explanation: "正确。D 没有重写 trace，查找落在 B.trace()；B 里的 super().trace() 顺着 D.__mro__ 进入 C.trace()，C 再进入 A.trace()，公共基类 A 只会执行一次。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "['B', 'A', 'C', 'A']",
+      explanation: "Python 的 C3 线性化 MRO 确保每个祖先类在查找链中只出现一次，不会重复调用两次 A。",
+    },
+  ]}
+/>

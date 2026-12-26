@@ -1,0 +1,55 @@
+# 8.1 理解异常
+
+第 1 章已经介绍过，Python 里的错误分成两类：一类是代码还没开始跑就被拦下的**语法错误（`SyntaxError` / `IndentationError`）**，另一类是语法合法、但运行时遇到意外状况才抛出的**异常（Exception）**。
+
+写小型练习脚本时，遇到异常让程序直接停下来报错往往是好事；但当程序开始读写外部文件、解析用户输入或连接网络服务时，“意外状况”随时都会发生。学会理解异常的层级与信号，是写出稳健程序的第一步。
+
+## 异常的继承层级：为什么只捕获 `Exception`
+
+Python 里所有异常都是对象，并且组成了一棵清晰的继承树。站在最顶端的根类是 `BaseException`，在它下面分出了两条完全不同的分支：
+
+- **`SystemExit`、`KeyboardInterrupt` 等系统级信号**：直接继承自 `BaseException`。前者表示程序通过 `sys.exit()` 正常请求退出，后者表示用户在终端按下了 `Ctrl+C` 强行中断程序。
+- **`Exception`**：所有常规运行时错误的共同父类（包括 `ValueError`、`TypeError`、`KeyError`、`OSError` 等）。
+
+分清这两支至关重要：**写异常捕获时，永远不要直接捕获 `BaseException` 或写光秃秃的 `except:`**。一旦这么写，连用户按 `Ctrl+C` 想中断死循环都会被你的代码拦下来吞掉，程序将变得极难控制。
+
+## 高频内置异常速览
+
+日常排查和捕获异常时，90% 的情况都会和下面这几张“熟面孔”打交道：
+
+| 异常类型 | 触发原因 | 常见场景 |
+| --- | --- | --- |
+| `ValueError` | 类型对，但值不合法 | `int("abc")`、`calc_discount(100, -0.5)` |
+| `TypeError` | 传入了根本不支持的对象类型 | `len(123)`、向 `/` 左侧参数传关键字实参 |
+| `KeyError` | 字典中找不到指定键 | `config["missing_key"]` |
+| `IndexError` | 序列下标越界 | `items[99]`（共 3 个元素） |
+| `FileNotFoundError` | 尝试打开不存在的文件路径 | `Path("none.txt").read_text()` |
+
+**Python 3.15 还进一步增强了常见错误的提示信息。** 当你写错嵌套属性（例如漏了一层属性名），解释器会直接提示 `Did you mean '.inner.area'?`；如果把其他语言的习惯带进 Python（比如对列表写 `[1, 2].push(4)`，或者对元组写 `(1, 2).append(4)`），报错信息还会直接提醒你改用 `.append` 或改用 `list`。
+
+## 异常的传播：沿着调用栈向上“冒泡”
+
+如果一个底层函数内部发生了异常，而函数自己没有处理它，会发生什么？
+
+```python
+def parse_port(raw: str) -> int:
+    return int(raw)  # 若 raw 为 "abc"，在此抛出 ValueError
+
+
+def load_server(raw_port: str) -> str:
+    port = parse_port(raw_port)  # 未捕获，继续向上冒泡
+    return f"127.0.0.1:{port}"
+
+
+print(load_server("abc"))
+```
+
+异常会像水底的气泡一样，**立刻打断当前函数的剩余语句，沿着调用栈一层层往外冒**：`parse_port` → `load_server` → 最外层模块。只要沿途某一层用 `try ... except` 接住了它，冒泡就会在那里停下、程序恢复正常节奏；如果一路冒到最顶层都没有人接手，解释器就会停下程序并打印出完整的 Traceback。
+
+> 这正是异常机制高明的地方：底层函数只需要专注把“干不了了”这个信号抛出去，而**由更了解业务上下文的上层调用者决定**——是换一个默认值、提示用户重新输入，还是记录日志后重试。
+
+## 本节小结
+
+- 所有常规业务异常都继承自 `Exception`；`KeyboardInterrupt` 和 `SystemExit` 属于 `BaseException`，切勿用裸 `except:` 误捕。
+- 异常发生时会中断当前流程并沿调用栈向上传播，直到被某层捕获或到达顶层输出 Traceback。
+- 读懂 `ValueError`、`TypeError`、`KeyError`、`FileNotFoundError` 的各自边界，能帮你更快定位并精准处理错误。

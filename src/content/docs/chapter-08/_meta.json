@@ -1,0 +1,22 @@
+[
+  {
+    "type": "file",
+    "name": "understanding-exceptions",
+    "label": "8.1 理解异常"
+  },
+  {
+    "type": "file",
+    "name": "try-except-finally",
+    "label": "8.2 捕获与清理"
+  },
+  {
+    "type": "file",
+    "name": "raising-and-chaining",
+    "label": "8.3 主动抛出、自定义异常与异常链"
+  },
+  {
+    "type": "file",
+    "name": "eafp-and-exception-groups",
+    "label": "8.4 EAFP 风格与异常组"
+  }
+]

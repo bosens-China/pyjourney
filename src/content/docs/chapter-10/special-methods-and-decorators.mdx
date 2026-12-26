@@ -1,0 +1,116 @@
+# 10.3 特殊方法与方法装饰器
+
+写完一个数据类之后，我们很快会遇到两类常见需求：一是希望自己的对象能像列表或数字一样配合 `len()`、`print()`、`in` 或 `<` 使用；二是希望给类加上“算出来的属性”或“从字符串构造实例的入口”。
+
+Python 分别用**特殊方法（Special Methods）**和**内置方法装饰器**解决了这两件事。
+
+## Python 数据模型：名字带双下划线的方法
+
+在 Python 中，`__len__`、`__repr__`、`__eq__` 这类前后各带两条下划线的方法被称为特殊方法（常简称 dunder 方法）。它们不是给你直接写 `obj.__len__()` 来调用的，而是**留给 Python 语言语法和内置函数自动触发的钩子**。
+
+比如当你调用 `len(cart)` 时，Python 会在内部去寻找 `cart.__len__()`；当你用 `f"{item}"` 或 `print(item)` 时，Python 会优先调用 `item.__str__()`，如果没定义再退回到 `__repr__()`。
+
+下面几个特殊方法在工程中最常用：
+
+```python
+from functools import total_ordering
+
+@total_ordering
+class Version:
+    def __init__(self, major: int, minor: int) -> None:
+        self.major = major
+        self.minor = minor
+
+    def __repr__(self) -> str:
+        return f"Version({self.major}, {self.minor})"
+
+    def __str__(self) -> str:
+        return f"v{self.major}.{self.minor}"
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Version):
+            return NotImplemented
+        return (self.major, self.minor) == (other.major, other.minor)
+
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, Version):
+            return NotImplemented
+        return (self.major, self.minor) < (other.major, other.minor)
+```
+
+这段短短的示例里藏着三个非常实用的工程细节：
+
+- **`__repr__` 面向开发者，`__str__` 面向最终用户**：`__repr__` 尽量写成清晰无歧义的对象描述（理想情况下就像一段可直接重新构造出它的代码），在列表打印、日志调试和交互终端中都会用到；`__str__` 负责展示给用户看的友好文本。只写一个时，优先写 `__repr__`。
+- **比较方法遇到未知类型应返回 `NotImplemented`**：不要在 `__eq__` 或 `__lt__` 里直接返回 `False` 或抛异常，返回内置单例 `NotImplemented` 可以让 Python 有机会转而尝试右侧对象的反向比较方法。
+- **借用 `@total_ordering` 自动补齐大小比较**：只要实现了 `__eq__` 和 `__lt__`，`functools.total_ordering` 就会自动帮你补全 `<=`、`>`、`>=`。
+
+除此之外，容器类对象还可以按需实现 `__len__(self) -> int`（同时支持 `len(x)` 与 `bool(x)` 判空）以及 `__bool__(self) -> bool`（自定义 `if obj:` 时的真假行为）。
+
+## `@property`：把计算逻辑伪装成只读属性
+
+假设我们在写一个矩形或订单项，希望暴露一个 `total` 字段，但又不想把它存死在属性里——因为一旦数量变了，缓存的总价就可能过期。如果写成一个 `get_total()` 方法，调用方又得多写一对括号。
+
+`@property` 让你可以**用读取属性的方式触发动态计算**：
+
+```python
+from dataclasses import dataclass
+
+@dataclass(slots=True)
+class OrderItem:
+    price: float
+    qty: int
+
+    @property
+    def total(self) -> float:
+        return self.price * self.qty
+
+item = OrderItem(price=19.5, qty=3)
+print(item.total)  # 58.5（像读字段一样自然，无需括号）
+```
+
+`@property` 默认是只读的，外部试图写 `item.total = 100` 会直接触发 `AttributeError`。当初期只是一个普通字段、后来演进成需要动态计算或校验逻辑时，只需把字段改成 `@property`（必要时再配一个 `@total.setter`），**所有外部调用代码一行都不用改**——这就是 Python 极少一上来就写 `get_xxx()` / `set_xxx()` 的原因。
+
+> **保持克制**：`@property` 里的计算应当快速且没有明显副作用（比如不要在读取属性时悄悄发网络请求或写文件），否则调用方只做了一次点号访问，却意外承受了高昂代价。
+
+## `@classmethod` 与 `@staticmethod`
+
+类里定义的方法默认接收实例 `self`，但有时我们手里还没有实例，或者方法根本不需要访问任何实例状态。这时就需要另外两个方法装饰器：
+
+| 装饰器 | 第一个参数 | 典型用途 |
+| --- | --- | --- |
+| 普通方法 | `self`（当前实例） | 读取或操作具体某个实例的状态 |
+| `@classmethod` | `cls`（当前类本身） | **替代构造器**（如从字符串、字典解析生成实例） |
+| `@staticmethod` | 无隐式参数 | 逻辑上归属该类命名空间的纯辅助函数 |
+
+```python
+from dataclasses import dataclass
+
+@dataclass(frozen=True, slots=True)
+class Endpoint:
+    host: str
+    port: int
+
+    @classmethod
+    def from_url(cls, raw: str) -> "Endpoint":
+        host, port_text = raw.split(":", maxsplit=1)
+        if not cls.is_valid_port(int(port_text)):
+            raise ValueError(f"非法端口：{port_text}")
+        return cls(host=host, port=int(port_text))
+
+    @staticmethod
+    def is_valid_port(port: int) -> bool:
+        return 1 <= port <= 65535
+
+ep = Endpoint.from_url("localhost:8080")
+print(ep)  # Endpoint(host='localhost', port=8080)
+```
+
+使用 `cls(...)` 而不是写死 `Endpoint(...)` 有一个关键好处：**如果以后有人继承了 `Endpoint` 创建子类 `SecureEndpoint`，调用 `SecureEndpoint.from_url(...)` 时 `cls` 会自动绑定为子类，返回出来的自然也是子类实例。**
+
+至于 `@staticmethod`，它和普通模块级函数的运行效果几乎一样，只是被收拢进了类的命名空间里，适合像 `is_valid_port` 这样与类强相关、但不需要访问 `self` 或 `cls` 的小工具；如果一个辅助函数不依赖这个类的上下文，直接写在模块顶层通常更清晰。
+
+## 本节小结
+
+- 特殊方法（`__repr__`、`__str__`、`__eq__`、`__len__` 等）是连接自定义对象与 Python 内置语法的协议入口。
+- `@property` 允许以访问属性的方式执行计算与只读保护，免去冗余的 `get_xxx` / `set_xxx`。
+- `@classmethod` 通过 `cls` 编写多入口构造器，天然兼容子类；`@staticmethod` 用于收纳不需要 `self` 与 `cls` 的类相关工具函数。

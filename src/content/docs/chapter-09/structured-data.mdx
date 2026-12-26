@@ -1,0 +1,95 @@
+# 9.3 结构化数据读写
+
+纯文本适合给人读，但程序之间交换配置、表格或接口数据时，直接把列表或字典存成纯字符串再自己拆解既繁琐又容易出错。
+
+Python 标准库内置了开箱即用的结构化数据模块。日常工程中最常打交道的是 **JSON**、**CSV**，以及用于读取现代配置文件的 **TOML**。
+
+## 使用 `json` 读写层级数据
+
+JSON（JavaScript Object Notation）是目前通用度最高的数据交换格式。Python 的 `json` 模块能在 Python 基础类型（`dict`、`list`、`str`、`int`、`float`、`bool`、`None`）与 JSON 文本之间直接双向转换：
+
+```python
+import json
+from pathlib import Path
+
+profile = {
+    "name": "林深",
+    "active": True,
+    "roles": ["author", "reviewer"],
+    "note": None,
+}
+
+# 1. 写入 JSON 文件（dumps 生成字符串，dump 直接写入文件对象）
+config_path = Path("profile.json")
+text = json.dumps(profile, ensure_ascii=False, indent=2)
+config_path.write_text(text)
+
+# 2. 从 JSON 文件读回 Python 对象（loads 解析字符串，load 读取文件对象）
+loaded = json.loads(config_path.read_text())
+print(loaded["name"], loaded["roles"])
+```
+
+写中文数据时记住两个实用参数：
+
+- **`ensure_ascii=False`**：默认情况下，`json.dumps()` 会把中文转成 `\u6797\u6df1` 这样的编码串。加上 `ensure_ascii=False`，再配合 Python 3.15 默认 UTF-8 文件读写，保存出来的 JSON 文件就能直接看懂中文。
+- **`indent=2`**：让输出的 JSON 自动缩进换行，便于人眼核对和 Git 版本对比；如果是追求体积的网络传输，去掉 `indent` 即可输出最紧凑的单行格式。
+
+如果读进来的 JSON 文本格式损坏（比如末尾多了一个逗号），`json.loads()` 会抛出 `json.JSONDecodeError`（它是 `ValueError` 的子类），配合第 8 章学过的 `try ... except json.JSONDecodeError:` 即可稳妥兜底。
+
+> 注意安全边界：标准库还有一个能序列化任意 Python 对象的 `pickle` 模块，但它只限 Python 内部使用，且反序列化不可信来源的数据时可能执行恶意代码。**跨语言交换或保存外部数据时，一律优先选用 JSON，不要用 `pickle` 加载不可信文件。**
+
+## 使用 `csv` 读写表格数据
+
+处理电子表格导出的 `.csv` 文件时，千万不要自己拿 `line.split(",")` 硬拆——一旦某个单元格文本里本身包含英文逗号或换行符（比如 `"北京, 海淀"`），自己手写的拆分逻辑当场就会错列。
+
+标准库 `csv` 模块已经帮你处理好了引号转义和分隔符细节。在工程里，最推荐的是按列名读写的 **`DictReader`** 与 **`DictWriter`**：
+
+```python
+import csv
+from pathlib import Path
+
+csv_path = Path("scores.csv")
+rows = [
+    {"name": "林深", "score": 95},
+    {"name": "知夏", "score": 88},
+]
+
+# 写入 CSV：务必传入 newline=""
+with csv_path.open("w", newline="") as f:
+    writer = csv.DictWriter(f, fieldnames=["name", "score"])
+    writer.writeheader()
+    writer.writerows(rows)
+
+# 读取 CSV：同样传入 newline=""，每一行自动变成一个字典
+with csv_path.open("r", newline="") as f:
+    reader = csv.DictReader(f)
+    for row in reader:
+        print(f"{row['name']} -> {int(row['score'])}")
+```
+
+这里有两处细节值得留意：
+
+1. **打开 CSV 文件时务必写 `newline=""`**：这是 `csv` 模块官方明确要求的固定写法，用来把换行符的控制权交给 `csv` 内部处理，防止在 Windows 上写出的文件每两行之间多插一行空行。
+2. **从 CSV 读出的值全都是 `str`**：就像上面代码里把 `row["score"]` 传给 `int()` 那样，数字、布尔值不会自动转型，需要按业务字段显式转换。
+
+如果你的表格本身没有表头，也可以使用更轻量的 `csv.reader(f)` 和 `csv.writer(f)`，每行直接对应一个字符串列表 `list[str]`。
+
+## 顺带认识 `tomllib`：读取现代配置文件
+
+除了 JSON 和 CSV，现代 Python 工程配置文件（比如 `pyproject.toml`）普遍采用 **TOML** 格式——它支持写注释，结构也比 JSON 更适合人手写。Python 标准库内置了只读的 `tomllib` 模块，注意它规定**必须以二进制模式 `"rb"` 打开文件**：
+
+```python
+import tomllib
+from pathlib import Path
+
+with Path("pyproject.toml").open("rb") as f:
+    data = tomllib.load(f)
+```
+
+## 第 9 章小结
+
+至此，我们结束了第三卷“封装、模块化与边界防御”的全部学习：
+
+- 用 `pathlib.Path` 替代字符串拼接处理跨平台文件路径、目录创建与遍历；
+- 用 `with` 上下文管理器安全开关文件，理解文本模式、二进制模式与 Python 3.15 全平台默认 UTF-8（PEP 686）；
+- 用 `json`（`ensure_ascii=False`、`indent=2`）处理嵌套结构数据，用 `csv.DictReader` / `DictWriter`（配合 `newline=""`）处理表格数据，用 `tomllib` 读取 `.toml` 配置。

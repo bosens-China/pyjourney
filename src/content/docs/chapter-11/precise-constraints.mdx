@@ -1,0 +1,102 @@
+# 11.4 精准约束
+
+学会了联合类型、泛型与 `Protocol`，我们已经能描述大多数数据结构。但在真实业务中，常常还需要把约束收得更紧：某个字符串只能取三种固定状态、某个字典只允许包含指定键、某个常量不能再被重新绑定。
+
+这一节介绍四个把“允许范围”精确刻画出来的工具：`Literal`、`TypedDict`、`Enum` 与 `Final`。
+
+## `Literal`：把取值锁定在几个具体字面量
+
+日志级别、排序方向、HTTP 方法通常只有有限的几个合法字符串。如果参数只标成 `str`，传错拼写（比如把 `"debug"` 写成 `"debg"`）静态检查器根本发现不了。改用 `typing.Literal` 后，所有非法字面量都会被直接拦截：
+
+```python
+from typing import Literal
+
+type LogLevel = Literal["debug", "info", "warning", "error"]
+
+def log(message: str, level: LogLevel = "info") -> None:
+    print(f"[{level.upper()}] {message}")
+
+log("服务启动", "info")    # 通过
+log("服务启动", "trace")   # ty 报错：'trace' 不在允许的字面量中
+```
+
+`Literal` 只允许填编译期确定的字面量（`str`、`int`、`bool`、`None` 或枚举成员），最适合配置开关、模式标志等轻量离散取值。
+
+## `TypedDict`：给字典的每个键写明契约
+
+如果数据在程序内部流转，优先用第 10 章的 `@dataclass` 建模；但当外部直接丢过来一段 JSON 解析出来的字典（尤其是接口响应或配置片段），又不值得为了读两个字段单独包一层类时，`typing.TypedDict` 能直接给字典里的每个键赋予类型：
+
+```python
+from typing import NotRequired, ReadOnly, TypedDict
+
+class UserPayload(TypedDict):
+    id: ReadOnly[int]
+    name: str
+    nickname: NotRequired[str]  # 这个键可以省略不写
+```
+
+在默认情况下，所有声明的键都是必填的；用 `NotRequired[...]` 可以标出可选键，用 `ReadOnly[...]`（Python 3.13+）可以阻止静态代码原地改写某个字段的值。
+
+还有一个容易忽略的细节：传统 `TypedDict` 在类型系统里默认是**开放的（open）**——哪怕你只写了 `x` 和 `y` 两个键，字典里多带出其他未知键时类型检查往往默认放行。**Python 3.15（PEP 728）为 `TypedDict` 正式引入了 `closed=True` 与 `extra_items` 两个类参数**，让你可以彻底把字典边界封死或统一约束额外键的值类型：
+
+```python
+from typing import TypedDict
+
+# 严格封闭：只允许存在 x 和 y 两个键，多写任何其他键都报错
+class PointDict(TypedDict, closed=True):
+    x: int
+    y: int
+
+# 允许携带额外键，但所有额外键的值都必须是 str
+class LabelsDict(TypedDict, extra_items=str):
+    service: str
+```
+
+注意这两个参数互斥，**不能在同一个 `TypedDict` 上同时写 `closed=True` 和 `extra_items`**。
+
+## `enum.Enum` 与 `StrEnum`：有名字的枚举常量
+
+如果一组离散值除了静态类型约束之外，还需要在运行时**遍历所有合法选项、附带方法，或者防止两个不同领域的同值字符串混在一起**，`enum` 模块比纯 `Literal` 更合适。
+
+日常工程中，直接继承 `StrEnum`（字符串枚举）或 `IntEnum` 往往最顺手，因为它们既保持了枚举成员的身份清晰，又能直接当作普通字符串或整数序列化输出：
+
+```python
+from enum import StrEnum
+
+class OrderStatus(StrEnum):
+    PENDING = "pending"
+    PAID = "paid"
+    CANCELED = "canceled"
+
+def is_finished(status: OrderStatus) -> bool:
+    return status is OrderStatus.CANCELED
+
+print(OrderStatus.PAID == "paid")  # True，打印或转 JSON 时直接就是 'paid'
+print(list(OrderStatus))           # [<OrderStatus.PENDING: 'pending'>, ...]
+```
+
+对比选型其实很直接：**只需轻量静态校验字面量时用 `Literal`；需要集中管理常量、遍历选项或附加行为时用 `Enum` / `StrEnum`。**
+
+## `Final` 与 `@final`：禁止改写与禁止继承
+
+Python 运行时没有真正的“常量关键字”，但通过 `typing.Final` 可以明确告知阅读者与类型检查器：这个名字一旦初始化就不应被重新赋值：
+
+```python
+from typing import Final, final
+
+MAX_RETRIES: Final = 3
+API_VERSION: Final[str] = "v2"
+
+@final
+class InternalToken:
+    pass
+```
+
+如果在同一作用域或子类里试图给 `MAX_RETRIES` 重新赋值，或者写一个类去继承标了 `@final` 的 `InternalToken`，静态检查器 `ty` 都会立刻发出错误提示。对核心配置常量或关键内部类加上这层标记，能省去不少“不经意被覆盖”的隐患。
+
+## 本节小结
+
+- `Literal[...]` 将参数或变量锁定在有限的几个字面量取值内。
+- `TypedDict` 为字典键提供静态字段类型，配合 `NotRequired`、`ReadOnly` 以及 Python 3.15（PEP 728）的 `closed=True` / `extra_items` 可精确控制字典开放程度。
+- `StrEnum` / `Enum` 适合需要运行期枚举、遍历与集中管理的固定选项集合。
+- `Final` 防止变量被重新绑定，`@final` 防止类被继承或方法被子类覆盖。

@@ -1,0 +1,102 @@
+import { ConceptCheck, EventLoopStepper } from "@/components/interactive";
+
+# 15.3 异步编程核心
+
+如果程序只需要同时发起三五个网络请求，`ThreadPoolExecutor` 已经足够省心。但当并发数量上升到几百甚至上千个连接时，为每个连接创建一个操作系统线程会带来可观的内存占用与调度开销。
+
+这时就需要另一种并发模型：**`asyncio` 异步编程**——只用**一个线程**，靠任务主动让出等待时间，在同一条时间线上同时推进成百上千个 I/O 操作。
+
+## 协程与 `async` / `await` 直觉
+
+普通函数调用后一口气执行到底，要么 `return`，要么抛异常。而用 `async def` 定义的函数叫做**协程函数（Coroutine Function）**。
+
+调用协程函数时，函数体里的代码**不会立刻执行**，而是返回一个轻量级的**协程对象（Coroutine Object）**——你可以把它看作一份“可暂停执行的工作计划”。
+
+真正驱动它往下跑的，是两个动作：
+
+- **`asyncio.run(...)`**：启动整个程序的**事件循环（Event Loop）**，作为总调度中心开始执行顶层协程。
+- **`await`**：标记“这里需要等外部 I/O 完成，先把单线程的控制权交还给事件循环，等有结果了再从这一行继续往下跑”。
+
+```python
+import asyncio
+
+async def fetch_user() -> str:
+    await asyncio.sleep(1.0)  # 模拟 1 秒异步网络等待
+    return "Alice"
+
+async def main() -> None:
+    user = await fetch_user()
+    print(f"拿到用户: {user}")
+
+asyncio.run(main())
+```
+
+注意一个常见新手误区：如果在函数里写了 `fetch_user()` 却忘了加 `await`，`fetch_user()` 里面的代码**一行都不会运行**，你只会得到一个闲置的协程对象，并在对象销毁时收到 Python 的 `RuntimeWarning: coroutine 'fetch_user' was never awaited` 警告。
+
+## 为什么单线程就能把 5 秒压成 3 秒
+
+假设我们要同时拉取用户信息（耗时 2 秒）和订单列表（耗时 3 秒）。如果只在 `main()` 里依次写：
+
+```python
+user = await fetch_user()      # 先干等 2 秒
+orders = await fetch_orders()  # 再干等 3 秒，合计 5 秒
+```
+
+这样只是把同步等待换成了异步语法，总时间依然是 2 + 3 = 5 秒。要让两个等待**重叠**在一起，必须把它们包装成受事件循环调度的**任务（Task）**。
+
+点击下面图解的**下一步**，逐帧观察单线程事件循环是如何在两个任务之间通过 `await` 切换、从而把 5 秒总耗时压缩到 3 秒的：
+
+<EventLoopStepper />
+
+看清这个过程后，事件循环的本质就不再神秘：
+
+1. **同一时刻仍然只有一个函数在跑 Python 代码**，因此不会出现传统多线程那种行间随意抢占的问题。
+2. **只有在 `await` 挂起点，控制权才会交给事件循环**；反过来说，绝不要在 `async def` 里直接调用阻塞函数（如 `time.sleep()` 或同步的 `requests.get()`），否则整个单线程事件循环都会被卡死，所有其他任务跟着停摆。
+
+## 把阻塞逻辑安全接入异步循环
+
+如果项目中某个局部环节必须调用一个还没有异步版本的阻塞库（例如某个同步 SDK 或局部解析函数），可以用 **`asyncio.to_thread()`** 把它丢进后台线程池运行，再用 `await` 等待结果，这样事件循环本身依然保持畅通：
+
+```python
+import asyncio
+import time
+
+def blocking_parse(raw: str) -> int:
+    time.sleep(0.5)  # 模拟同步阻塞操作
+    return len(raw)
+
+async def main() -> None:
+    size = await asyncio.to_thread(blocking_parse, "payload-data")
+    print(f"解析完成，长度 {size}")
+
+asyncio.run(main())
+```
+
+## 本节小结
+
+- `async def` 定义协程函数，调用只生成协程对象，必须通过 `await`、创建任务或 `asyncio.run()` 才会真正执行。
+- 事件循环在单线程内依靠 `await` 主动挂起和唤醒任务，让大量 I/O 等待时间彼此重叠。
+- 避免在协程中直接调用同步阻塞操作；遇到不得不用的阻塞函数，用 `asyncio.to_thread()` 移交给线程池。
+
+<ConceptCheck
+  question="在异步函数 main() 中写下 data = load_profile()（其中 load_profile 是 async def 定义的协程函数），却忘了在前面写 await，运行后会发生什么？"
+  code={`async def load_profile() -> str:\n    print("开始读取")\n    return "ok"\n\nasync def main() -> None:\n    data = load_profile()\n    print(type(data))`}
+  options={[
+    {
+      id: "a",
+      label: "会正常打印“开始读取”，data 的类型是 str",
+      explanation: "协程函数不会在普通函数调用时立即执行函数体。",
+    },
+    {
+      id: "b",
+      label: "不会打印“开始读取”，data 只是一个未执行的 coroutine 对象（伴随未等待警告）",
+      explanation: "正确。调用 async def 函数只会返回一个 coroutine 对象；必须通过 await 或包装成 Task 交给事件循环，函数体才会真正开始运行。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "解释器会在语法解析阶段直接报 SyntaxError",
+      explanation: "调用函数时漏写 await 符合 Python 语法，不会报 SyntaxError，而是产生一个未被等待的协程对象。",
+    },
+  ]}
+/>

@@ -1,0 +1,108 @@
+import { ConceptCheck } from "@/components/interactive";
+
+# 9.1 现代路径处理
+
+处理文件之前，第一步永远是把“文件在哪里”说清楚。
+
+很多刚写脚本的人习惯把路径当成普通字符串去拼，比如 `folder + "/" + filename`。这么写很快就会撞上麻烦：Windows 用反斜杠 `\`，macOS 和 Linux 用正斜杠 `/`；结尾到底带没带斜杠还得手动判断；想拆出文件名或后缀又得写一串切片和 `.split(".")`。
+
+在现代 Python 里，路径处理只有唯一推荐方案：**标准库 `pathlib` 里的 `Path` 对象**。它把路径变成了一个跨平台的智能对象，写起来干净，读起来也直白。
+
+## 构造路径与 `/` 拼接操作符
+
+用 `Path` 表示路径时，Python 会自动替你处理不同操作系统之间的分隔符差异：
+
+```python
+from pathlib import Path
+
+# 常用起点：当前工作目录、用户主目录
+cwd = Path.cwd()
+home = Path.home()
+
+# 用 / 直接拼接子目录和文件名，自动适配 Windows 与 macOS / Linux
+log_file = cwd / "logs" / "2026" / "app.log"
+print(log_file)
+```
+
+把 `/` 当作路径拼接符是 `Path` 最讨喜的设计之一——左侧只要是一个 `Path` 对象，右侧放普通字符串甚至另一个相对 `Path`，就能一路连写下去，彻底告别手动判断斜杠。
+
+## 拆解路径的各个部件
+
+拿到一个 `Path` 对象后，不需要自己用字符串切来切去，它直接提供了语义清晰的属性来读取各个部分：
+
+```python
+from pathlib import Path
+
+report = Path("reports/2026/sales.summary.csv")
+
+print(report.name)    # 'sales.summary.csv'（完整文件名）
+print(report.stem)    # 'sales.summary'（去掉最后一个后缀的主干名）
+print(report.suffix)  # '.csv'（最后一个扩展名）
+print(report.parent)  # Path('reports/2026')（上级目录，也是一个 Path）
+print(report.parts)   # ('reports', '2026', 'sales.summary.csv')
+```
+
+如果需要换一个扩展名或者换个名字，也不用重新拼字符串，直接调用方法生成新 `Path`（记住 `Path` 对象本身是不可变的）：
+
+```python
+json_report = report.with_suffix(".json")   # reports/2026/sales.summary.json
+backup_file = report.with_name("backup.csv") # reports/2026/backup.csv
+abs_path = report.resolve()                  # 转为绝对路径并解析符号链接
+```
+
+## 检查状态、创建目录与遍历查找
+
+读写文件前后，经常需要确认目录存不存在、新建输出文件夹，或者扫描某个目录下的指定文件：
+
+```python
+from pathlib import Path
+
+out_dir = Path("output/exports")
+
+# 如果父目录不存在一并创建；如果目录已存在则安静跳过不报错
+out_dir.mkdir(parents=True, exist_ok=True)
+
+if out_dir.is_dir():
+    # 遍历当前目录直属文件与子目录
+    for item in out_dir.iterdir():
+        if item.is_file():
+            print(item.name)
+
+# 按通配符查找当前目录（glob）或递归查找所有子目录（rglob）
+py_files = list(Path("src").rglob("*.py"))
+```
+
+这里的 `mkdir(parents=True, exist_ok=True)` 是日常创建输出目录的标准搭配：`parents=True` 保证连同缺少的多层上级目录一次建齐，`exist_ok=True` 保证目录已经存在时不会抛出 `FileExistsError`。
+
+另外，`Path` 对象的常见状态查询方法也非常直观：`path.exists()` 判断路径是否存在，`path.is_file()` 判断是不是普通文件，`path.is_dir()` 判断是不是文件夹。
+
+## 本节小结
+
+- 现代 Python 路径操作一律使用 `pathlib.Path`，不要手动拼接字符串路径。
+- `Path / "sub" / "file.txt"` 会自动适配当前系统的路径分隔符；`.name`、`.stem`、`.suffix`、`.parent` 直接拆解路径部件。
+- 创建输出目录推荐 `mkdir(parents=True, exist_ok=True)`，遍历文件使用 `.iterdir()`、`.glob()` 与 `.rglob()`。
+
+<ConceptCheck
+  question={'在某段脚本中写了 base = Path("data")，下面哪一行写法能够跨平台地拼出 data 目录下 reports 子目录里的 q1.csv 路径？'}
+  options={[
+    {
+      id: "a",
+      label: "写法 1",
+      code: 'target = base / "reports" / "q1.csv"',
+      explanation: "正确。Path 重载了 / 运算符，能将右侧字符串安全拼接为子路径，并在 Windows 与 Unix 间自动适配分隔符。",
+      correct: true,
+    },
+    {
+      id: "b",
+      label: "写法 2",
+      code: 'target = base + "/reports/q1.csv"',
+      explanation: "Path 对象不支持和字符串直接用 + 相加，这样写会直接触发 TypeError。",
+    },
+    {
+      id: "c",
+      label: "写法 3",
+      code: 'target = base.mkdir("reports", "q1.csv")',
+      explanation: "mkdir() 是用来在磁盘上新建目录的方法，不是用来拼接路径的。",
+    },
+  ]}
+/>

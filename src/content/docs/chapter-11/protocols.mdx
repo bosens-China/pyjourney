@@ -1,0 +1,101 @@
+import { ConceptCheck, ProtocolMatcher } from "@/components/interactive";
+
+# 11.3 结构子类型与 `Protocol`
+
+上一章讨论“组合优于继承”时，我们留下了一个悬念：如果 `OrderService` 只想依赖“能发送通知的对象”，难道每新增一种通知方式，都要让它去继承同一个抽象基类吗？
+
+Python 社区推崇“鸭子类型”——只要走起来像鸭子、叫起来像鸭子，它就可以当成鸭子来用。**`typing.Protocol` 正是把这种灵活的“看能力、不问出身”的风格，完整搬进了静态类型检查里。**
+
+## 名义子类型 vs 结构子类型
+
+传统面向对象语言大多依赖**名义子类型（Nominal Subtyping）**：类型 B 要想当成类型 A 来用，必须在定义时显式写上 `class B(A):`。即便两个类拥有一模一样的方法，只要没有这层继承血缘，类型检查器就拒绝放行。
+
+`Protocol` 引入的则是**结构子类型（Structural Subtyping）**：只要一个类实现了协议规定的属性和方法签名，无论它继承自谁（哪怕完全没写继承括号），都会自动被认定为满足该协议。
+
+```python
+from typing import Protocol
+
+class Writable(Protocol):
+    def write(self, data: str) -> int: ...
+
+def save_report(target: Writable, text: str) -> int:
+    return target.write(text)
+```
+
+按照 `Protocol` 的约定，协议方法体只需要写一个省略号 `...` 作为占位即可——因为协议本身不提供实现，它只负责把“需要什么方法、参数和返回值长什么样”写清楚。
+
+此时无论是你自己写的 `FileLogger`，还是第三方库里早已存在的、根本不知道 `Writable` 是谁的类，只要它带有 `def write(self, data: str) -> int:`，就能直接传给 `save_report()`。
+
+## 亲自试一试：静态检查器如何匹配协议
+
+下面这个交互匹配器准备了三个**均未继承 `Writable`** 的候选类。切换标签页，观察 `ty` 如何逐项核对方法名、参数类型和返回类型，再给出通过或拦截结论：
+
+<ProtocolMatcher />
+
+从匹配过程里可以看到一个关键原则：**结构子类型看重的是“能力契约是否完整兼容”，而不只是方法名字碰巧相同。** 方法名对了但参数写成 `bytes`（无法接收 `str`），或者少了某个必需方法，依然会被静态检查器精准拦下。
+
+## 标准库里早已到处是 `Protocol`
+
+其实你每天都在用协议，只是平时没察觉。`collections.abc` 模块里的 `Iterable`、`Sequence`、`Mapping`、`Callable` 在类型检查层面本质上都是结构化的行为契约：
+
+```python
+from collections.abc import Iterable
+
+def total_length(lines: Iterable[str]) -> int:
+    return sum(len(line) for line in lines)
+```
+
+写函数参数类型时，有一条非常省心的经验：**参数尽量接收宽泛的协议（如 `Iterable[str]`、`Sequence[int]`、`Mapping[str, Any]`），返回值再给出具体容器类型（如 `list[str]`、`dict[str, int]`）。** 这样调用方无论传列表、元组、集合还是生成器，你的函数都能直接收下。
+
+## 关于 `@runtime_checkable` 的边界提醒
+
+默认情况下，`Protocol` 只服务于静态类型检查器（如 `ty`）和代码阅读；如果直接拿它写 `isinstance(obj, Writable)`，Python 会抛出 `TypeError`。
+
+确实需要在运行时配合 `isinstance` 检查时，可以给协议加上 `@runtime_checkable` 装饰器：
+
+```python
+from typing import Protocol, runtime_checkable
+
+@runtime_checkable
+class Closable(Protocol):
+    def close(self) -> None: ...
+
+class MemoryStream:
+    def close(self) -> None:
+        pass
+
+print(isinstance(MemoryStream(), Closable))  # True
+```
+
+但使用时务必清楚它的局限：**`@runtime_checkable` 在运行时只会检查“有没有名为 `close` 的属性/方法”，并不会核对参数类型或返回值类型是否匹配。** 因此，核心的类型安全保障仍然依赖开发阶段运行的静态检查器，而不是到处滥用运行时检查。
+
+## 本节小结
+
+- `Protocol` 实现结构子类型：类不需要显式继承，只要方法签名与属性结构符合协议即可通过检查。
+- 编写函数参数时优先面向协议（如自定义 `Protocol` 或 `collections.abc.Iterable`、`Mapping`），能让接口对调用方更加宽松、容易测试与替换。
+- `@runtime_checkable` 仅支持运行时检查属性与方法是否存在，不会校验方法签名类型。
+
+<ConceptCheck
+  question="已知定义了协议 class Summarizable(Protocol): def summary(self) -> str: ...，下面哪个类能够通过 ty 的静态类型检查并合法传入 print_summary(item: Summarizable)？"
+  options={[
+    {
+      id: "a",
+      label: "没有继承 Summarizable，但定义了返回 str 的 summary(self)",
+      code: "class Article:\n    def summary(self) -> str:\n        return \"摘要\"",
+      explanation: "正确。Protocol 采用结构子类型，不需要显式继承，只要存在兼容的 summary(self) -> str 方法即自动满足协议。",
+      correct: true,
+    },
+    {
+      id: "b",
+      label: "没有继承 Summarizable，方法名相同但返回 int",
+      code: "class Counter:\n    def summary(self) -> int:\n        return 42",
+      explanation: "协议要求返回 str，返回 int 与契约不兼容，静态检查器会报错。",
+    },
+    {
+      id: "c",
+      label: "显式继承了 Summarizable，但自己没有实现 summary 方法",
+      code: "class Draft(Summarizable):\n    title: str = \"草稿\"",
+      explanation: "Draft 只继承了协议占位却未提供实际方法实现，静态检查无法匹配实际能力契约，运行时调用 .summary() 也会出问题。",
+    },
+  ]}
+/>

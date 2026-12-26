@@ -1,0 +1,89 @@
+import { Steps } from "@rspress/core/theme";
+
+# A.1 环境与依赖管理：用 uv 与 pyproject.toml 一步到位
+
+第 1.2 节用 `uv` 跑通了第一行 Python 代码。当代码从单个 `.py` 脚本成长为需要引入第三方库、要和同事共享、或者换一台电脑也要跑得一模一样的项目时，就需要一套工程化的环境与依赖管理方式。
+
+现代 Python 工程只推荐一条简洁的路径：**用 `uv` 管理解释器与虚拟环境，用 `pyproject.toml` 声明项目信息，用 `uv.lock` 锁定精确依赖树。**
+
+## 用 `uv init` 初始化一个新项目
+
+在空目录里执行 `uv init`，`uv` 会自动生成标准的现代 Python 项目骨架：
+
+```bash
+uv init weather-cli
+cd weather-cli
+```
+
+刚生成的目录里有几个核心文件：
+
+- **`pyproject.toml`**：项目的核心清单，记录项目名称、要求的 Python 版本以及依赖列表。
+- **`.python-version`**：记录当前项目约定的 Python 版本（如 `3.15`），确保团队成员与 CI 机器使用一致的解释器版本。
+- **`main.py`**：初始示例入口脚本。
+
+打开生成的 `pyproject.toml`，结构非常清爽：
+
+```toml filename="pyproject.toml"
+[project]
+name = "weather-cli"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.15"
+dependencies = []
+```
+
+## `uv add`、`uv run` 与 `uv.lock` 的日常循环
+
+管理依赖和运行代码，日常只需要记住三个步骤：
+
+<Steps>
+
+### 添加依赖：`uv add`
+
+```bash
+uv add httpx
+uv add --dev pytest ruff ty
+```
+
+执行 `uv add` 时，`uv` 会自动完成四件事：创建或更新项目专属的隔离环境 `.venv`、解析兼容版本并下载安装、把包名写入 `pyproject.toml`、把整棵依赖树的精确版本号与校验哈希写入 **`uv.lock`**。
+
+如果某款工具（比如测试框架或代码检查器）只在开发和验证阶段使用、最终运行项目并不需要它，就加上 `--dev` 放进开发依赖分组，保持生产环境干净。
+
+### 运行脚本与工具：`uv run`
+
+```bash
+uv run main.py
+```
+
+`uv run` 会在执行前自动核对 `pyproject.toml`、`uv.lock` 与 `.venv` 是否保持同步。你不需要手动记住“先激活虚拟环境、再切回全局终端”的繁琐步骤，直接把任何命令交到 `uv run` 后面即可。
+
+如果是偶尔临时调用一个全局命令行工具（不想把它加进当前项目依赖），使用 `uvx`（`uv tool run` 的简写）即可即用即走。
+
+### 复现环境：`uv sync`
+
+当你从 Git 仓库克隆了一个别人建好的项目，或者在一台新机器上恢复环境时，只需执行一条命令：
+
+```bash
+uv sync
+```
+
+`uv sync` 会严格按照 `uv.lock` 记录的精确版本与哈希，在几秒内把完全一致的 `.venv` 环境重建出来。这也是工程实践里的一条重要原则：**`pyproject.toml` 和 `uv.lock` 必须提交进版本库，而 `.venv` 目录永远不提交。**
+
+</Steps>
+
+## 常见命令速查
+
+| 目的 | 推荐命令 |
+| --- | --- |
+| 初始化新项目 | `uv init my-project` |
+| 添加运行时依赖 | `uv add httpx` |
+| 添加开发阶段依赖 | `uv add --dev pytest` |
+| 移除不再使用的依赖 | `uv remove httpx` |
+| 在项目环境中运行脚本 | `uv run main.py` |
+| 按锁文件完整重建环境 | `uv sync` |
+| 一次性运行独立工具 | `uvx ruff check` |
+
+## 本节小结
+
+- `pyproject.toml` 声明项目需要什么依赖，`uv.lock` 记录实际解析出的精确版本与校验哈希。
+- 日常开发围绕 `uv init`、`uv add`、`uv run` 与 `uv sync` 四个命令即可覆盖全流程，无需手动维护虚拟环境激活状态。

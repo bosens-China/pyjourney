@@ -1,0 +1,91 @@
+import { ConceptCheck, GeneratorStepper } from "@/components/interactive";
+
+# 12.2 生成器函数与 `yield`
+
+上一节为了写一个倒数 3 个数的迭代器，我们不得不建一个类、定义 `__init__`、`__iter__`、`__next__`，还要自己维护 `self._current` 和手动抛出 `StopIteration`。
+
+如果只是想按步骤吐出一连串值，有没有更自然的写法？有——**生成器函数（Generator Function）**。
+
+## 只要函数体里出现 `yield`，它就成了生成器工厂
+
+把普通函数里的 `return` 换成 `yield`，这个函数在行为上就会发生根本转变：
+
+```python
+from collections.abc import Iterator
+
+def countdown(start: int) -> Iterator[int]:
+    n = start
+    while n > 0:
+        yield n
+        n -= 1
+
+gen = countdown(3)
+print(next(gen))  # 3
+print(next(gen))  # 2
+print(list(gen))  # [1]（继续从刚才停下的位置取完剩下的值）
+```
+
+这里有两个初学者最容易看走眼的关键事实：
+
+1. **调用 `countdown(3)` 时，函数体内的代码一行都不会执行**。它只会立刻打包返回一个生成器对象（`generator`）停在函数门口。
+2. 每次调用 `next(gen)`，函数才往前跑一段，一遇到 `yield n` 就把 `n` 交出去，并**把整份局部变量和当前行号原封不动地冻结在原地**；下次再调用 `next(gen)`，就从 `yield n` 的下一行继续往下走。等函数体自然退出或遇到 `return` 时，Python 会自动替你抛出 `StopIteration`。
+
+下面这个单步透视器把 `countdown(3)` 每一步的冻结状态和行号拆开了，点击几次 `next(gen)` 体会一下“暂停并记住现场”的过程：
+
+<GeneratorStepper />
+
+生成器会自动实现 `__iter__()` 和 `__next__()`，因此它天生就是一个标准的迭代器。上一节提醒过“自定义容器的 `__iter__` 不要返回 `self`”，现在最优雅的解法也呼之欲出了——**直接把容器类的 `__iter__` 写成生成器函数**，每次遍历调用 `__iter__` 时自动产生一个全新的生成器游标。
+
+## 用 `yield from` 优雅委托子序列
+
+有时候一个生成器需要把另一个可迭代对象（或另一个生成器）的元素原封不动地逐个转交出去。与其手写一层 `for item in sub: yield item`，不如直接用 `yield from`：
+
+```python
+from collections.abc import Iterable, Iterator
+
+def flatten[T](nested: Iterable[Iterable[T]]) -> Iterator[T]:
+    for group in nested:
+        yield from group
+
+print(list(flatten([[1, 2], [3], [4, 5]])))  # [1, 2, 3, 4, 5]
+```
+
+`yield from` 少写了缩进，语义也更清晰：直接把当前生成器的产出控制权委托给 `group`，等 `group` 耗尽后再回到外层循环继续下一组。
+
+## 生成器函数 vs 生成器表达式，以及怎么写类型标注
+
+在需要惰性求值时，我们有两种工具可选：
+
+- **生成器表达式** `(x * x for x in nums if x > 0)`：适合一行就能写完的过滤或映射变换（例如直接传给 `sum(x * x for x in nums)`）。
+- **生成器函数** `def ...: yield ...`：适合带条件分支、循环状态、异常处理或需要复用多行逻辑的场景。
+
+给简单生成器写类型标注时，**最推荐直接标为 `collections.abc.Iterator[T]`**（如 `def countdown(start: int) -> Iterator[int]:`）。只有当你真的用到了 `.send()` 向生成器内部传值或捕获生成器 `return` 的最终结果时，才需要写完整的三参数形式 `Generator[YieldType, SendType, ReturnType]`。对于 99% 只负责往外 `yield` 数据的生成器，`Iterator[T]` 既准确又简洁。
+
+## 本节小结
+
+- 含 `yield` 的函数在被调用时只返回生成器对象，不立刻执行函数体；每次 `next()` 推进到下一个 `yield` 并冻结局部变量现场。
+- 生成器自动实现迭代器协议，同样是一次性耗尽的。
+- `yield from sub` 可以把子可迭代对象的元素逐个委托产出；只往外产值的生成器函数返回类型优先标注为 `Iterator[T]`。
+
+<ConceptCheck
+  question="下面这段代码运行后，屏幕上实际会打印出什么内容？（注意：只是调用函数，并没有放进 for 循环）"
+  code={`from collections.abc import Iterator\n\ndef trace() -> Iterator[int]:\n    print("开始执行")\n    yield 1\n    print("继续执行")\n\nres = trace()\nprint("拿到结果")`}
+  options={[
+    {
+      id: "a",
+      label: "先打印“开始执行”，再打印“拿到结果”",
+      explanation: "生成器函数在调用 trace() 时不会进入函数体运行哪怕第一行，所以 print(\"开始执行\") 还没有机会触发。",
+    },
+    {
+      id: "b",
+      label: "只打印“拿到结果”",
+      explanation: "正确。调用 trace() 只是构造并返回一个停在入口处的生成器对象 res；直到有人对 res 调用 next(res) 或放进 for 循环，函数体第一行才会真正开始执行。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "依次打印“开始执行”“继续执行”“拿到结果”",
+      explanation: "即使开始消费 res，遇到 yield 1 也会立刻暂停，不会一口气跑到末尾的“继续执行”。",
+    },
+  ]}
+/>

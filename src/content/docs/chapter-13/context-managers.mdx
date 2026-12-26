@@ -1,0 +1,100 @@
+import { ContextExitDiagram } from "@/components/diagrams";
+import { ConceptCheck } from "@/components/interactive";
+
+# 13.3 上下文管理器与 `with` 协议
+
+打开的文件要关闭、拿到的线程锁要释放、建立的数据库连接要归还、测试时临时修改的环境变量要复原。这些成对出现的“申请 → 清理”操作，有一个共同痛点：**哪怕中间业务代码突然抛出异常，清理动作也绝对不能漏掉。**
+
+第 9 章我们已经用过 `with open(...) as f:`。如果不用 `with`，每次都得手写冗长的 `try ... finally`；而 `with` 语句背后依赖的，正是一套结构清晰的**上下文管理协议（Context Management Protocol）**。
+
+## `with` 背后的两个方法：`__enter__` 与 `__exit__`
+
+只要一个类实现了 `__enter__` 和 `__exit__` 这两个特殊方法，它就是一个**上下文管理器（Context Manager）**，可以放进 `with` 语句里托管生命周期。
+
+当执行到 `with manager as target:` 时，Python 保证按下面这个固定时序推进：
+
+<ContextExitDiagram />
+
+对照图解，把协议的每一个细节写进一个具体的计时器类里看一看：
+
+```python
+import time
+from types import TracebackType
+
+class Timer:
+    def __init__(self, label: str) -> None:
+        self.label = label
+        self._start = 0.0
+
+    def __enter__(self) -> "Timer":
+        self._start = time.perf_counter()
+        return self  # 返回值会绑定到 as 后面的变量
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> bool:
+        elapsed = (time.perf_counter() - self._start) * 1000
+        status = "异常中断" if exc_type is not None else "完成"
+        print(f"[{self.label}] {status}，耗时 {elapsed:.2f} ms")
+        return False  # 不吞掉异常，让原异常继续向外传播
+
+with Timer("计算任务"):
+    sum(range(100_000))
+```
+
+有三个常见误区值得单独拆清：
+
+1. **`as` 拿到的是 `__enter__()` 的返回值，不一定等于 `with` 后面那个对象本身**。比如有些数据库会话管理器返回 `self`，而 `open()` 返回文件对象；如果不写 `as ...`，`__enter__()` 的返回值只是被丢弃，进入与退出钩子依然照常执行。
+2. **不管 `with` 代码块是正常走完、提前 `return`，还是中途抛出异常，`__exit__()` 都必然会被调用一次。** 正常结束时三个异常参数全部是 `None`；抛异常时，解释器会把异常类、异常实例和回溯对象传进来。
+3. **`__exit__()` 的返回值决定是否“吞掉”异常**：如果返回 `False` 或干脆不写 `return`（默认返回 `None`），异常在清理动作完成后会照常向外抛给外层调用者；只有明确返回 `True` 时，Python 才会认为“这个异常已经被妥善处理了”，从而压制异常、让程序紧接着 `with` 块的下一行继续往下跑。
+
+> **谨慎返回 `True`**：绝大多数上下文管理器（文件、锁、连接、计时器）只负责“善后清理”，**绝对不要在 `__exit__` 里随手返回 `True`**，否则 `with` 块内部发生的真实 Bug 会被悄悄吞掉而悄无声息。
+
+## 同时管理多个资源
+
+需要同时打开两个文件或持有两把锁时，不要写一层又一层嵌套的 `with` 缩进。现代 Python 支持用括号把多个上下文管理器写在同一条 `with` 语句里，离开时会自动按**先入后出（类似栈）**的逆序依次退出：
+
+```python
+from pathlib import Path
+
+with (
+    Path("input.txt").open("r") as src,
+    Path("output.txt").open("w") as dst,
+):
+    dst.write(src.read().upper())
+```
+
+即使第二行的 `Path("output.txt").open("w")` 打开失败抛了异常，第一行已经打开的 `src` 依然会被妥善关闭，不会发生文件句柄泄漏。
+
+## 本节小结
+
+- 上下文管理协议由 `__enter__()` 和 `__exit__(exc_type, exc_val, exc_tb)` 组成，保证进入时准备资源、离开时必执行清理。
+- `as` 绑定的是 `__enter__()` 的返回值。
+- `__exit__()` 默认返回 `False` / `None` 让异常正常向外传播；只有返回 `True` 时才会抑制异常。
+- 需要管理多个资源时，用带括号的多行 `with (..., ...):` 写法，代码扁平且自动按逆序安全清理。
+
+<ConceptCheck
+  question="在下面这段自定义的上下文管理器中，执行完 with 块后程序会发生什么？"
+  code={`class Shield:\n    def __enter__(self) -> None:\n        pass\n\n    def __exit__(self, exc_type, exc_val, exc_tb) -> bool:\n        print("清理资源")\n        return True\n\nwith Shield():\n    1 / 0\n\nprint("继续执行")`}
+  options={[
+    {
+      id: "a",
+      label: "打印“清理资源”，然后抛出 ZeroDivisionError 中断程序，“继续执行”不会打印",
+      explanation: "注意 __exit__ 最后一行明确返回了 True。返回 True 会告诉 Python 吞掉这次异常。",
+    },
+    {
+      id: "b",
+      label: "依次打印“清理资源”和“继续执行”，ZeroDivisionError 被抑制",
+      explanation: "正确。1 / 0 触发 ZeroDivisionError 后，Python 依然会先调用 __exit__ 打印“清理资源”；又因为 __exit__ 返回了 True，异常被压制，程序正常走到下一行打印“继续执行”。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "因为 1 / 0 直接报错，__exit__ 根本不会被执行",
+      explanation: "with 协议的核心保证就是：无论代码块内是否抛出异常，__exit__ 都一定会被调用。",
+    },
+  ]}
+/>

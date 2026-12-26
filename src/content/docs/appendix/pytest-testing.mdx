@@ -1,0 +1,131 @@
+import { Steps } from "@rspress/core/theme";
+import { ConceptCheck } from "@/components/interactive";
+
+# A.3 验证代码是否靠谱：pytest 核心思维与读懂测试
+
+`ruff` 能保证代码格式整洁，`ty` 能保证类型契约自洽，但它们都无法判断“你的业务规则本身算得对不对”——比如折扣是不是误写成了加价、边界值 `0` 和负数有没有漏掉。
+
+真正证明代码行为符合预期的，是**自动化测试**。现代 Python 生态里，测试框架的事实标准就是 **`pytest`**。
+
+## 为什么是 `pytest`
+
+`pytest` 最让人舒适的地方在于它几乎没有多余的框架样板：测试文件按约定命名（如 `tests/test_pricing.py`），测试函数以 `test_` 开头，校验结果直接用 Python 原生的 `assert` 关键字。
+
+<Steps>
+
+### 准备待测模块
+
+```python filename="src/pricing.py"
+def apply_discount(price: float, percent: int) -> float:
+    if not 0 <= percent <= 100:
+        raise ValueError("折扣必须在 0 到 100 之间")
+    return round(price * (1 - percent / 100), 2)
+```
+
+### 编写 `test_*.py` 测试用例
+
+```python filename="tests/test_pricing.py"
+import pytest
+from pricing import apply_discount
+
+def test_apply_regular_discount() -> None:
+    assert apply_discount(100.0, 20) == 80.0
+
+def test_invalid_discount_raises_value_error() -> None:
+    with pytest.raises(ValueError, match="0 到 100"):
+        apply_discount(100.0, 120)
+```
+
+### 加入开发依赖并运行测试
+
+将 `pytest` 加入开发依赖后，直接通过 `uv run pytest` 即可自动发现并运行全部测试：
+
+```bash
+uv add --dev pytest
+uv run pytest
+```
+
+</Steps>
+
+### `assert` 断言内省与 `pytest.raises`
+
+`pytest` 在运行测试前会对 `assert` 语句做一次智能重写（Assertion Introspection）。如果某条 `assert total == 80.0` 失败了，它不会冷冰冰地只甩给你一个 `AssertionError`，而是把等号两边当时的实际计算值完整展开打印出来，一眼就能看清错在哪里。
+
+而验证“异常情况是否按约定报错”时，用 **`with pytest.raises(异常类型):`** 上下文管理器包裹会触发异常的调用。只要代码块里确实抛出了指定类型的异常（还可以顺带用 `match="..."` 核对异常消息），测试就算通过；如果代码居然悄悄正常返回了，测试反而会失败提醒你边界防御漏了。
+
+## 用 `@pytest.mark.parametrize` 覆盖多组边界
+
+测试一个纯函数时，我们常常想同时验证正常值、零值、边界值甚至浮点小数。把同一个 `test_` 函数复制粘贴四五遍既啰唆又难维护，用 **`@pytest.mark.parametrize`** 可以把测试逻辑和数据表干净地分开：
+
+```python filename="tests/test_pricing.py"
+import pytest
+from pricing import apply_discount
+
+@pytest.mark.parametrize(
+    ("price", "percent", "expected"),
+    [
+        (100.0, 0, 100.0),
+        (100.0, 25, 75.0),
+        (100.0, 100, 0.0),
+        (19.99, 10, 17.99),
+    ],
+)
+def test_discount_cases(price: float, percent: int, expected: float) -> None:
+    assert apply_discount(price, percent) == expected
+```
+
+运行测试时，`pytest` 会把列表里的每一行数据拆成一条独立的测试用例，其中某一组挂了，其余组依然会跑完并明确指出具体是哪一组输入出了错。
+
+## 用 `@pytest.fixture` 准备可复用测试夹具
+
+当多个测试函数都需要准备同一份前置环境——比如创建一个临时文件夹、写入一段测试配置，并在测试结束后自动清理——不要在每个 `test_` 函数里重复复制准备代码，也不要使用共享的全局可变对象（那会让测试用例互相污染）。
+
+用 **`@pytest.fixture`** 定义一个提供干净前置状态的“夹具函数”，需要它的测试函数只需在参数列表里写上同名参数，`pytest` 就会自动注入。而且 `pytest` 原生内置了许多常用夹具，其中最实用的是 **`tmp_path`**——它会为每个测试函数单独创建一个全新的临时目录（`pathlib.Path` 对象）：
+
+```python filename="tests/test_config.py"
+from pathlib import Path
+import pytest
+
+@pytest.fixture
+def sample_config(tmp_path: Path) -> Path:
+    config_file = tmp_path / "settings.json"
+    config_file.write_text('{"timeout": 5}')
+    return config_file
+
+def test_read_config_file(sample_config: Path) -> None:
+    content = sample_config.read_text()
+    assert '"timeout": 5' in content
+```
+
+因为每次运行都会获得彼此隔离的新 `tmp_path`，测试之间绝对不会因为共用同一个临时文件名而相互踩踏。
+
+## 本节小结
+
+- 用 `test_*.py` 组织测试，直接用原生 `assert` 验证返回值，用 `pytest.raises` 验证预期异常。
+- 用 `@pytest.mark.parametrize` 把多组输入/预期数据与断言逻辑分离，轻松覆盖边界值。
+- 用 `@pytest.fixture` 与内置 `tmp_path` 提供彼此隔离的测试前置环境，避免测试用例间共享可变状态。
+
+<ConceptCheck
+  question="在编写单元测试验证“传入负数金额必须抛出 ValueError”时，下面哪种写法能够正确触发验证？"
+  options={[
+    {
+      id: "a",
+      label: "用 assert 直接比较函数调用是否等于 ValueError",
+      code: "assert charge(-10) == ValueError",
+      explanation: "charge(-10) 抛出异常后会直接中断该行执行，不会返回 ValueError 类对象给你做 == 比较，这样写会导致测试报错失败。",
+    },
+    {
+      id: "b",
+      label: "使用 with pytest.raises(ValueError): 包裹触发异常的调用",
+      code: `with pytest.raises(ValueError):\n    charge(-10)`,
+      explanation: "正确。pytest.raises 上下文管理器会捕获块内预期的 ValueError 并判定通过；若块内没有抛出该异常，反而会让测试失败。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "用 try / except 捕获后直接 pass",
+      code: `try:\n    charge(-10)\nexcept ValueError:\n    pass`,
+      explanation: "这种写法有一个隐藏缺陷：万一以后改坏代码导致 charge(-10) 根本不抛异常，try 块正常走完，测试也会静默通过。",
+    },
+  ]}
+/>

@@ -1,0 +1,189 @@
+import { ConceptCheck, StepDeck } from "@/components/interactive";
+import { PythonCode } from "@/components/ui";
+
+# 15.4 异步任务编排
+
+上一节认识了单线程事件循环如何切换任务。但真实工程里同时跑着几十个任务时，光会 `await` 远远不够：如果其中一个任务突然报错，其他还在后台跑的任务怎么自动清理？如果某个上游服务迟迟不回包，怎么给整个流程设一个兜底超时？如果两个镜像源谁先返回就用谁，怎么干净地取消剩下那个慢任务？
+
+现代 Python 异步编程围绕**结构化并发（Structured Concurrency）**给出了一套非常干净的答案：**`asyncio.TaskGroup`** 与 **`asyncio.timeout()`**。
+
+## 用 `asyncio.TaskGroup` 管好任务生命周期
+
+在早期的异步写法里，大家常手动调用 `asyncio.create_task()` 把任务扔进后台，或者用 `asyncio.gather()` 一把收集结果。但它们有个天然隐患：如果其中一个任务崩溃，其他任务很容易变成无人看管的“孤儿任务”继续空跑，或者错误被悄悄吞掉。
+
+`asyncio.TaskGroup` 用熟悉的 `async with` 上下文块把一组任务的生命周期彻底锁死：**只有组里所有任务都结束（全部成功，或异常取消收尾），程序才能走出 `async with` 代码块。**
+
+```python
+import asyncio
+
+async def fetch_item(name: str, delay: float) -> str:
+    await asyncio.sleep(delay)
+    return f"{name}:ok"
+
+async def main() -> None:
+    async with asyncio.TaskGroup() as tg:
+        user_task = tg.create_task(fetch_item("user", 0.2))
+        order_task = tg.create_task(fetch_item("orders", 0.3))
+
+    # 走到这里时，所有任务都已确保执行完毕
+    print(user_task.result(), order_task.result())
+
+asyncio.run(main())
+```
+
+`TaskGroup` 的异常处理机制也非常严谨：
+
+- 只要组内**任意一个任务抛出异常**，`TaskGroup` 会立刻自动取消组内其余仍在运行的兄弟任务，等待它们安全清理完毕。
+- 随后，所有失败任务抛出的异常会被打包进第 8.4 节学过的 **`ExceptionGroup`** 统一向外抛出，你可以直接用 `except*` 按异常类型精准分类处理。
+
+```python
+import asyncio
+
+async def unstable(name: str, delay: float) -> None:
+    await asyncio.sleep(delay)
+    if name == "payment":
+        raise ConnectionError("支付网关连接失败")
+
+async def main() -> None:
+    try:
+        async with asyncio.TaskGroup() as tg:
+            tg.create_task(unstable("inventory", 0.5))
+            tg.create_task(unstable("payment", 0.1))
+    except* ConnectionError as eg:
+        print(f"捕获上游连接异常: {eg.exceptions}")
+
+asyncio.run(main())
+```
+
+## 用 `asyncio.timeout()` 守住时间底线
+
+网络世界从不保证对方一定会在合理时间内回包。不设超时的异步请求一旦遇到网络黑洞，任务就会永远挂在事件循环里。
+
+用 `async with asyncio.timeout(seconds):` 可以为一段单步操作或整组 `TaskGroup` 加上明确的时间上限。一旦超时，上下文内部正在等待的异步操作会收到取消信号，离开 `async with` 块时统一抛出标准 `TimeoutError`：
+
+```python
+import asyncio
+
+async def slow_query() -> str:
+    await asyncio.sleep(5.0)
+    return "done"
+
+async def main() -> None:
+    try:
+        async with asyncio.timeout(0.5):
+            result = await slow_query()
+            print(result)
+    except TimeoutError:
+        print("查询超时，已自动取消并释放等待")
+
+asyncio.run(main())
+```
+
+如果超时时间是由某个计算得出的绝对截止时刻（基于事件循环时钟 `asyncio.get_running_loop().time()`），也可以使用同系列的 `asyncio.timeout_at(deadline)`。
+
+## Python 3.15 新增：`TaskGroup.cancel()` 优雅提前结束
+
+很多时候，我们并不是因为“出错”才想提前结束 `TaskGroup`，而是出于正常的业务策略——最典型的就是**多路竞速（First-Wins）**：同时向主节点和备用节点发起同一个查询，谁先返回有效结果就立刻采纳，并把剩下那个慢请求取消掉。
+
+在 Python 3.15 之前，想在无异常情况下主动打断整个 `TaskGroup`，开发者往往不得不自己定义一个假异常故意抛出去再捕获吞掉，写法相当别扭。**Python 3.15 为 `asyncio.TaskGroup` 正式新增了 `cancel()` 方法**：调用 `tg.cancel()` 会取消组内尚未完成的任务并平滑退出 `async with` 块，**不会向外抛出 `CancelledError` 或 `ExceptionGroup`**。
+
+下面通过 4 步幻灯片，完整走一遍 `TaskGroup` 从并发启动、异常自动连带取消，到 Python 3.15 `tg.cancel()` 主动提前收尾的全过程：
+
+<StepDeck
+  title="TaskGroup 编排演进：并发、失败传播与 3.15 主动取消"
+  subtitle="点击下一张或使用左右方向键查看不同场景下的 TaskGroup 行为"
+  slides={[
+    {
+      id: "parallel",
+      badge: "第 1 步",
+      title: "结构化并发：统一创建与安全汇合",
+      description: "通过 tg.create_task() 启动多个协程；离开 async with 时，所有任务都已保证完成，直接用 .result() 取值。",
+      content: (
+        <PythonCode
+          showLineNumbers
+          code={`async with asyncio.TaskGroup() as tg:\n    t1 = tg.create_task(fetch_user())\n    t2 = tg.create_task(fetch_orders())\n\n# 走出代码块时，t1 和 t2 必然已完成\nprint(t1.result(), t2.result())`}
+        />
+      ),
+    },
+    {
+      id: "fail-fast",
+      badge: "第 2 步",
+      title: "异常连带取消与 except* 分组捕获",
+      description: "若某任务意外报错，TaskGroup 自动取消其余仍在运行的兄弟任务，并将异常打包为 ExceptionGroup 抛出。",
+      content: (
+        <PythonCode
+          showLineNumbers
+          code={`try:\n    async with asyncio.TaskGroup() as tg:\n        tg.create_task(ok_but_slow())    # 将被自动取消\n        tg.create_task(fail_fast())      # 抛出 ValueError\nexcept* ValueError as eg:\n    print("捕获失败:", eg.exceptions)`}
+        />
+      ),
+    },
+    {
+      id: "timeout",
+      badge: "第 3 步",
+      title: "配合 asyncio.timeout() 防止整体无限等待",
+      description: "把 TaskGroup 套在 asyncio.timeout() 内部；一旦整体超出预算时间，全部子任务都会被取消并抛出 TimeoutError。",
+      content: (
+        <PythonCode
+          showLineNumbers
+          code={`try:\n    async with asyncio.timeout(1.5):\n        async with asyncio.TaskGroup() as tg:\n            tg.create_task(call_service_a())\n            tg.create_task(call_service_b())\nexcept TimeoutError:\n    print("整体编排超时，已清理全部子任务")`}
+        />
+      ),
+    },
+    {
+      id: "cancel-315",
+      badge: "Python 3.15",
+      title: "tg.cancel()：非异常的优雅提前收尾",
+      description: "Python 3.15 新增 TaskGroup.cancel()。任一竞速任务拿到有效结果后调用 tg.cancel()，其余任务被清理且不会抛出异常。",
+      content: (
+        <PythonCode
+          showLineNumbers
+          code={`async def main() -> None:\n    winner: str | None = None\n\n    async def race(mirror: str, tg: asyncio.TaskGroup) -> None:\n        nonlocal winner\n        result = await query_mirror(mirror)\n        if winner is None:\n            winner = result\n            tg.cancel()  # Python 3.15：安全终止同组其余慢任务\n\n    async with asyncio.TaskGroup() as tg:\n        tg.create_task(race("cn-east", tg))\n        tg.create_task(race("us-west", tg))`}
+        />
+      ),
+    },
+  ]}
+/>
+
+## 编写健壮异步代码的常见坑
+
+:::warning 不要在 async def 中调用同步阻塞操作
+
+事件循环运行在单线程上。如果你在协程里直接调用 `time.sleep()`、同步网络请求或耗时的阻塞式文件读写，整个事件循环都会被当场卡死——同组 `TaskGroup` 里的其他并发任务全部停摆，连 `asyncio.timeout()` 也无法按时触发取消。请改用异步替代品（如 `await asyncio.sleep()`），或者把避不开的同步阻塞函数交给 `await asyncio.to_thread(...)` 放到后台线程执行。
+
+:::
+
+:::warning 不要悄悄吞掉 asyncio.CancelledError
+
+任务被 `TaskGroup` 或 `asyncio.timeout()` 取消时，协程会在当前 `await` 处收到 `CancelledError`。它继承自 `BaseException`，不会被常规的 `except Exception:` 误捕；但如果你写了裸 `except:`、`except BaseException:` 或在清理逻辑里屏蔽了 `CancelledError`，任务取消就会失效并拖垮整组收尾。需要做资源清理时，放进 `finally:` 或捕获处理后立刻重新 `raise`。
+
+:::
+
+另外，在大批量并发请求场景下，并发数并非越高越好——同时发起上万个连接很容易把目标服务或连接池直接压垮。配合 `asyncio.Semaphore(20)` 限制同时飞在半空中的最大请求数，是既快又稳的工程习惯。
+
+## 本节小结
+
+- 优先用 `asyncio.TaskGroup` 组织一组并发任务，确保没有游离的后台孤儿任务。
+- 外部网络等待务必搭配 `asyncio.timeout()`，异常分组使用 `except*` 精准处理。
+- 在 Python 3.15 中，需要基于正常业务逻辑提前中止整组任务时，直接调用 `tg.cancel()`。
+
+<ConceptCheck
+  question="在 async with asyncio.TaskGroup() as tg: 中启动了两个任务 task_a（耗时 0.1 秒后抛出 ValueError）和 task_b（需要等待 5 秒才能完成）。整个代码块会怎么结束？"
+  options={[
+    {
+      id: "a",
+      label: "TaskGroup 会等满 5 秒让 task_b 跑完，再只把 task_a 的 ValueError 抛出来",
+      explanation: "TaskGroup 采用结构化失败传播策略，不会让其余无关任务傻等到底。",
+    },
+    {
+      id: "b",
+      label: "task_a 报错后，TaskGroup 立即取消 task_b 并等待它清理完毕，随后抛出包含 ValueError 的 ExceptionGroup",
+      explanation: "正确。0.1 秒时 task_a 失败，TaskGroup 立刻向 task_b 发送取消信号并等待收尾，最后打包抛出 ExceptionGroup，可以用 except* ValueError 捕获。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "task_a 的异常会被自动忽略，程序打印正常结束",
+      explanation: "TaskGroup 绝不会静默吞掉子任务异常。",
+    },
+  ]}
+/>

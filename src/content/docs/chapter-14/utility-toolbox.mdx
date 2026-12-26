@@ -1,0 +1,134 @@
+# 14.2 实用工具箱
+
+第 5 章介绍的 `list`、`dict` 和 `set` 是日常数据结构的主力，但工程里还有几类高频需求——统计频次、自动补齐缺省容器、定长滑动队列、函数参数复用与安全令牌生成——如果每次都手写循环和字典判断，代码会迅速变得繁琐。
+
+标准库里的 `collections`、`functools` 和 `secrets` 恰好补齐了这几块短板。
+
+## `collections`：更趁手的专用容器
+
+### `Counter`：专业计数器与多重集
+
+统计元素出现次数时，用 `collections.Counter` 可以把原本 5 行的字典计数压缩成 1 行，而且直接具备排序、加减和集合运算能力。
+
+```python
+from collections import Counter
+
+logs = ["info", "warn", "info", "error", "info", "warn"]
+counts = Counter(logs)
+
+print(counts["info"])         # 3
+print(counts["critical"])     # 0（访问不存在的键不会报 KeyError）
+print(counts.most_common(2))  # [('info', 3), ('warn', 2)]
+```
+
+`Counter` 本质上是一个“带数量的多重集”。从 **Python 3.15** 开始，除了原有的交集（`&`）、并集（`|`）、加法（`+`）和减法（`-`）之外，`Counter` 还补全了对称差集运算符 **`^`**（以及就地版 `^=`），用于计算两边计数差的绝对值，结果自动剔除差值为 0 的键：
+
+```python
+from collections import Counter
+
+morning = Counter(apple=3, banana=1, pear=2)
+afternoon = Counter(apple=1, banana=4, orange=5)
+
+# Python 3.15 新增：对称差集 ^，计算每项在两边出现次数的差值
+diff = morning ^ afternoon
+print(diff)
+# Counter({'orange': 5, 'banana': 3, 'apple': 2, 'pear': 2})
+```
+
+当你想快速比对“两批清单里各自多出或少了多少件货”时，`^` 比手写字典遍历直观得多。
+
+### `defaultdict`：免去键存在性检查的分组字典
+
+按某个键对数据分组时，普通 `dict` 往往需要先判断键是否存在或反复调用 `.setdefault()`。`defaultdict` 允许在初始化时传入一个工厂函数（如 `list` 或 `set`），在访问不存在的键时自动生成默认值：
+
+```python
+from collections import defaultdict
+
+records = [("dev", "Alice"), ("ops", "Bob"), ("dev", "Carol")]
+teams: defaultdict[str, list[str]] = defaultdict(list)
+
+for dept, member in records:
+    teams[dept].append(member)
+
+print(dict(teams))
+# {'dev': ['Alice', 'Carol'], 'ops': ['Bob']}
+```
+
+需要注意，`defaultdict` 会在**读取**不存在的键时也触发默认工厂写入。如果只是做只读查询且不想污染字典，用普通 `dict.get(key, default)` 更稳妥。
+
+### `deque`：两端同样高效的双端队列
+
+第 5.1 节提到过，`list` 在尾部增删是 `O(1)`，但在头部 `pop(0)` 或 `insert(0, x)` 需要搬移所有后续元素，时间复杂度是 `O(n)`。
+
+只要涉及**队头出队**、**广度优先遍历**，或者需要一个**只保留最近 N 条记录的滑动窗口**，就应当换成 `collections.deque`：
+
+```python
+from collections import deque
+
+recent_events: deque[str] = deque(maxlen=3)
+for step in ["init", "connect", "auth", "query"]:
+    recent_events.append(step)
+
+print(list(recent_events))  # ['connect', 'auth', 'query']
+```
+
+指定 `maxlen` 后，新元素从右侧进入时，最左侧超出容量的旧元素会自动挤出，不需要任何手动切片或清理代码。
+
+## `functools`：函数组合与结果缓存
+
+第 13.1 节已经用过 `functools.wraps` 来保留被装饰函数的元信息。在日常工具函数编写中，`functools` 还有两个高频工具非常实用：
+
+- **`partial`**：提前固定原函数的部分参数，生成一个更精简的新可调用对象。
+- **`cache` / `lru_cache`**：把纯函数的计算结果按参数缓存在内存里，避免重复计算。
+
+```python
+from functools import cache, partial
+
+def power(base: int, exponent: int) -> int:
+    return base ** exponent
+
+square = partial(power, exponent=2)
+cube = partial(power, exponent=3)
+print(square(5), cube(2))  # 25 8
+
+@cache
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+print(fib(40))  # 102334155，毫秒级返回
+```
+
+使用 `@cache` 时有两个前提必须牢记：**传入参数必须可哈希**（如 `int`、`str`、`tuple` 或 `frozendict`），且**被缓存的函数应当是纯函数**——如果函数结果依赖当前时间或外部文件状态，缓存会让你一直读到过期数据。如果函数会被长期运行的服务反复传入大量不同参数，请改用带容量上限的 `@lru_cache(maxsize=256)`，防止内存无限增长。
+
+## `secrets`：生成密码学安全的随机凭证
+
+第 3.1 节介绍过 `random` 模块，它适合抽奖、模拟抽样或生成测试数据，但绝对不能用来生成密码重置链接、会话令牌（Token）或 API 密钥——`random` 使用的伪随机数算法可以根据足够多的历史输出反推出后续结果。
+
+凡是涉及安全认证的随机值，一律使用标准库 **`secrets`**，它直接向操作系统申请密码学安全随机源：
+
+```python
+import secrets
+import string
+
+# 1. 生成 URL 安全的随机令牌（适合邀请码、重置链接）
+reset_token = secrets.token_urlsafe(24)
+
+# 2. 从指定字符集中安全抽取字符组装临时口令
+alphabet = string.ascii_letters + string.digits
+temp_pin = "".join(secrets.choice(alphabet) for _ in range(12))
+
+# 3. 恒定时间比对两个令牌，防止计时侧信道攻击
+expected_token = reset_token
+is_valid = secrets.compare_digest(reset_token, expected_token)
+print(is_valid)  # True
+```
+
+比对密钥或签名时不要用普通的 `==`：普通字符串比较遇到第一个不匹配的字符就会立刻返回，攻击者可以通过精确测量响应耗时逐位猜出正确令牌；`secrets.compare_digest()` 则以恒定时间完成全串比对，直接堵住了这条旁路。
+
+## 本节小结
+
+- 用 `Counter` 做频次统计与多重集运算（Python 3.15 支持 `^` 求计数对称差集），用 `defaultdict` 简化分组，用 `deque(maxlen=...)` 实现定长队列与滑动窗口。
+- 用 `functools.partial` 冻结部分参数，用 `@cache` / `@lru_cache` 为纯函数加速，但注意参数需可哈希且长期服务应限制缓存容量。
+- 生成令牌、随机口令以及比对敏感凭证时，始终用 `secrets` 替代 `random` 和 `==`。

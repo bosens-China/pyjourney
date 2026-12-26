@@ -1,0 +1,106 @@
+# 11.2 泛型与类型别名
+
+写工具函数或通用容器时，我们经常不想把类型写死成 `int` 或 `str`，但又希望保留输入与输出之间的类型关联。比如“传入 `list[int]`，取第一个元素返回时类型仍然是 `int`”。
+
+从 Python 3.12 开始，Python 拥有了原生、简洁的**类型参数语法**与 `type` 语句，不再需要从 `typing` 导入繁琐的旧式包装。
+
+## 用 `type` 语句声明类型别名
+
+当一个复杂类型在多个函数签名里反复出现（比如二维矩阵、嵌套配置字典或回调签名），直接给它起一个清晰的别名能大幅降低阅读成本：
+
+```python
+type Matrix = list[list[float]]
+type UserMap = dict[str, int]
+
+def trace(matrix: Matrix) -> float:
+    return sum(matrix[i][i] for i in range(len(matrix)))
+```
+
+`type` 是 Python 的**软关键字**——只写在 `type 别名 = ...` 语句开头时才代表定义类型别名，平时你依然可以用 `type(obj)` 查看对象类型，甚至拿 `type` 当参数名，两者互不冲突。
+
+`type` 语句还有一个很实用的特性：**它右侧的类型表达式默认惰性求值**。这意味着即使写出自引用的递归结构（例如树形 JSON），也不用把类型名套在引号里写成字符串前向引用：
+
+```python
+type JsonValue = None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
+```
+
+类型别名本身也可以带泛型参数，例如 `type Pair[T] = tuple[T, T]`，在复用对称结构时非常顺手。
+
+## 泛型函数：`def f[T](...)`
+
+假设你要写一个取列表首元素的函数。如果参数写 `list[object]`，返回值就只能标成 `object`，原本的具体类型信息会全部丢失；写成泛型函数则能精准留住类型关联：
+
+```python
+def first[T](items: list[T]) -> T:
+    if not items:
+        raise ValueError("列表不能为空")
+    return items[0]
+
+num = first([10, 20, 30])     # 静态推导为 int
+word = first(["a", "b"])      # 静态推导为 str
+```
+
+函数名后面紧跟的 `[T]` 就是**类型参数声明**，它的作用域仅限于当前函数签名与函数体内部，不需要像以前那样在模块顶层提前声明全局占位符。
+
+如果一次需要多个独立的类型参数，直接用逗号隔开即可：
+
+```python
+def swap[A, B](pair: tuple[A, B]) -> tuple[B, A]:
+    return (pair[1], pair[0])
+```
+
+## 给类型参数加上界与约束
+
+有时你并不接受“任意类型 `T`”，而是要求它至少属于某个基类或协议，或者只能从指定的几个类型里选：
+
+```python
+# 1. 上界约束（T 必须是 int 或 int 的子类）
+def double_int[T: int](value: T) -> int:
+    return value * 2
+
+# 2. 限定候选集合（T 要么是 int，要么是 float，不能把两者混在一次调用里）
+def add_same[T: (int, float)](a: T, b: T) -> T:
+    return a + b
+```
+
+注意第二种写法 `[T: (int, float)]` 与联合类型 `int | float` 的区别：写成联合类型时，`add(1, 2.5)` 是合法的；而写成受限类型参数 `[T: (int, float)]` 时，要求**一次调用里的 `a` 和 `b` 必须同属其中一种类型**，混传会由静态检查器拦截。
+
+## 泛型类：`class Box[T]:`
+
+类同样可以在类名后直接声明 `[T]`，用来打造类型安全的通用容器或结果包装器：
+
+```python
+from collections.abc import Callable
+
+class Box[T]:
+    def __init__(self, value: T) -> None:
+        self._value = value
+
+    def get(self) -> T:
+        return self._value
+
+    def map[U](self, fn: Callable[[T], U]) -> "Box[U]":
+        return Box(fn(self._value))
+```
+
+如果搭配 `@dataclass`，写法同样自然：
+
+```python
+from dataclasses import dataclass
+
+@dataclass(frozen=True, slots=True)
+class Result[T]:
+    ok: bool
+    data: T | None = None
+    error: str = ""
+
+res = Result(ok=True, data={"id": 42})  # 自动推导为 Result[dict[str, int]]
+```
+
+方法内部甚至可以继续声明只属于该方法的独立类型参数（如上面 `map[U]` 里的 `U`），与类上的 `T` 清晰配合。
+
+## 本节小结
+
+- 用 `type Alias = ...` 声明类型别名，支持惰性求值与递归定义，也支持带参数的 `type Pair[T] = ...`。
+- 用 `def func[T](...)` 与 `class Box[T]:` 声明泛型函数和泛型类，原生作用域紧凑、不污染模块命名空间。
+- `[T: Bound]` 限制 `T` 的上界类型；`[T: (A, B)]` 要求 `T` 整体取自指定的几种具体类型之一。

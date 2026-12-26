@@ -1,0 +1,152 @@
+import { Steps, Tab, Tabs } from "@rspress/core/theme";
+import { RunModesDiagram } from "@/components/diagrams";
+import { ConceptCheck } from "@/components/interactive";
+
+# 1.2 准备 Python 3.15
+
+过去学 Python，很多人第一天就被劝退在“装环境”上：官网下载安装包、勾选环境变量、区分 `python` 和 `python3`、再折腾虚拟环境 `venv` 和 `pip`。
+
+今天不再需要走那条老路。全书只推荐一条最省心的现代路径：**用 `uv` 管理 Python**。
+
+## 什么是解释器，为什么推荐 `uv`
+
+上一节提到，你写下的 `.py` 文本文件本身不会自己动，需要一个叫**解释器（Interpreter）**的程序来读懂它、执行它。安装 Python，本质上就是把 Python 3.15 解释器装进电脑。
+
+`uv` 是目前 Python 社区最流行的现代管理工具。它的好处很简单：**一个命令就能帮你装好指定版本的 Python，也能直接运行代码**，不需要手动配置复杂的系统环境变量，更不会把系统自带的旧版 Python 弄乱。
+
+## 两步准备 Python 3.15 环境
+
+<Steps>
+
+### 安装 `uv`
+
+打开你的系统终端（Windows 打开 **PowerShell**，macOS 打开 **终端 / Terminal**），切换到对应系统的命令并粘贴回车：
+
+<Tabs groupId="os">
+<Tab label="Windows（PowerShell）">
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+</Tab>
+<Tab label="macOS / Linux">
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+</Tab>
+</Tabs>
+
+安装完成后，**关闭并重新打开终端**，输入下面这行命令确认是否成功：
+
+```bash
+uv --version
+```
+
+只要屏幕打印出类似 `uv 0.10.x` 的版本号，说明工具已经就绪。
+
+### 安装 Python 3.15
+
+有了 `uv`，安装 Python 3.15 只需要一句话：
+
+```bash
+uv python install 3.15
+```
+
+这条命令会自动下载并配置好 Python 3.15，全程不需要点“下一步”。安装结束后，验证一下版本：
+
+```bash
+uv run --python 3.15 python --version
+```
+
+看到 `Python 3.15.x`，你的环境就准备好了。
+
+</Steps>
+
+:::tip 纯阅读同样顺畅
+
+如果你暂时不想在电脑上安装任何软件，也可以继续安心往下读。本书正文里的例子都自成一体，配合图解完全可以纯阅读理解；等你哪天想亲手试试，再回来执行这两步命令即可。
+
+:::
+
+## 运行 Python 的两种方式
+
+在日常使用中，你主要会见到两种运行 Python 代码的方式：**交互模式**和**脚本模式**。
+
+<RunModesDiagram />
+
+### 1. 交互模式（REPL）：一问一答的草稿纸
+
+在终端输入以下命令，就能进入 Python 的交互模式：
+
+```bash
+uv run --python 3.15 python
+```
+
+屏幕会出现版本信息，接着停在三个大于号 `>>>` 后面，等待你说话：
+
+```text
+Python 3.15.3 ...
+Type "help", "copyright", "credits" or "license" for more information.
+>>> 2 + 3
+5
+>>> "你好，" + "Python"
+'你好，Python'
+```
+
+这里的 `>>>` 叫**主提示符**，表示“请告诉我下一条指令”。如果你输入的是需要换行的多行语句，下一行会自动变成三个点 `...`（**次提示符**），提示你继续写完。
+
+交互模式就像一张**即算即看的草稿纸**：敲一行、立刻看结果，非常适合随手做计算、验证一个小想法。想退出时，输入 `exit()` 回车即可（或者按 `Ctrl + D`；Windows 也可以按 `Ctrl + Z` 后回车）。
+
+### 2. 脚本模式：把步骤存成文件反复运行
+
+草稿纸关掉后内容就没了。真正要保存下来反复使用的代码，我们会写进一个以 `.py` 结尾的纯文本文件里。比如新建一个文件 `hello.py`，写入两行：
+
+```python filename="hello.py"
+name = "漫游者"
+print(f"欢迎来到 Python 3.15，{name}")
+```
+
+然后回到终端，用 `uv run` 运行它：
+
+```bash
+uv run --python 3.15 hello.py
+```
+
+解释器会从头到尾一口气执行完文件里的所有代码，把结果印在屏幕上：
+
+```text
+欢迎来到 Python 3.15，漫游者
+```
+
+Python 的 `.py` 源码文件自 Python 3.0 起就已默认采用 **UTF-8 编码**，中文内容可以直接安心写在文件里；而从 **Python 3.15（PEP 686）** 开始，全平台（包括 Windows）的文本文件读写（如 `open()`）在不额外指定编码时也默认使用 UTF-8，不再受系统区域设置影响。
+
+## 本节小结
+
+- 安装与管理 Python 3.15，统一使用 `uv` 即可，省去传统环境变量与版本冲突的烦恼。
+- **交互模式（REPL）**适合随手试一小句表达式，提示符是 `>>>`。
+- **脚本模式**把代码保存在 `.py` 文件中，通过 `uv run --python 3.15 文件名.py` 反复执行。
+
+<ConceptCheck
+  question="你想随手算一下 365 * 24 等于多少，又不想专门新建一个文件。哪种运行方式更顺手？"
+  options={[
+    {
+      id: "a",
+      label: "脚本模式：新建 calc.py 文件再运行",
+      explanation: "可以做到，但为了算一次乘法专门建文件显得多余。",
+    },
+    {
+      id: "b",
+      label: "交互模式（REPL）：进入 >>> 提示符直接输入 365 * 24 回车",
+      explanation: "正确。交互模式就像随手可用的草稿纸，敲完回车立刻就能看到结果 8760。",
+      correct: true,
+    },
+    {
+      id: "c",
+      label: "必须先安装一个代码编辑器，否则无法运行 Python",
+      explanation: "Python 解释器本身就可以在终端里直接交互运行，并不强制依赖特定编辑器。",
+    },
+  ]}
+/>
